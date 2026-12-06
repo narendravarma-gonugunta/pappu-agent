@@ -1,0 +1,32 @@
+google-genai>=1.0
+pyttsx3>=2.90
+edge-tts>=7.0
+# --- Voice mode (Jarvis-style): free speech-to-text, no key ---
+SpeechRecognition>=3.10
+# Microphone capture without PyAudio (PyAudio has no prebuilt wheel on
+# Python 3.13/3.14, and pipwin is broken there). sounddevice ships a
+# prebuilt wheel and records raw audio for SpeechRecognition.
+# numpy is listed explicitly: sounddevice needs it for the recording
+# loop, and pip does not always pull it in on its own.
+sounddevice>=0.5
+numpy>=1.26
+# Microphone access (PyAudio) is NOT required any more. If it happens
+# to be installed, the voice mode still tries it first.
+# pyaudio>=0.2.14; sys_platform == 'win32'
+# --- Browser control (v27): real Chromium via Playwright, free ---
+# After installing, also run: python -m playwright install chromium
+# (setup.bat does this for you). The browser itself is a separate
+# one-time download (~150 MB).
+playwright>=1.40
+# --- Link reader (v34): plain HTTP page fetch, no browser needed ---
+# Used to open links the user pastes in chat (works on the cloud too,
+# where Playwright has no system libraries). Light and standard.
+requests>=2.31
+# --- Optional: Gmail read + draft (only if you want it) ---
+# google-api-python-client>=2.0
+# google-auth-oauthlib>=1.0
+
+# --- Multi-user: per-user API keys are encrypted at rest (Fernet) ---
+# Required for the web server's key store. If this package is missing,
+# the /api/keys endpoints fail CLOSED (keys are never stored plaintext).
+cryptography>=42.0

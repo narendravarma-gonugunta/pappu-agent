@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+token.json
+credentials.json
+# Multi-user data: accounts, encrypted keys, per-user folders.
+# NEVER commit these — users.db holds password hashes + encrypted keys,
+# secret.key decrypts the stored API keys.
+data/

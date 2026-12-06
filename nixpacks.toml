@@ -1,0 +1,39 @@
+# Railway (Nixpacks) — system libraries for the Playwright browser (v34).
+#
+# The agent's `browse` tool drives a real Chromium (Playwright). On a
+# laptop, `setup.bat` installs Chromium + its system libraries. On
+# Railway the container had NONE of those libraries, so every browse
+# call failed with a missing-library error (libatomic.so.1) — and the
+# user saw "I can't actually click that link" in chat. The v34 link
+# reader (link_reader.py) is now the default for reading links, so
+# chat no longer depends on the browser — but the real browser still
+# needs these libraries for JS-heavy pages and for filling/clicking
+# forms, so they are declared here.
+#
+# Railway reads this file automatically (Nixpacks). The start command
+# stays `python web.py` — exactly the custom start command already
+# set in the Railway dashboard. Nothing else about the deploy changes.
+[phases.setup]
+aptPkgs = [
+  # Playwright Chromium system dependencies (Debian package names).
+  "libnss3", "libnspr4", "libdbus-1-3", "libatk1.0-0",
+  "libatk-bridge2.0-0", "libcups2", "libdrm2", "libxcb1",
+  "libxkbcommon0", "libatspi2.0-0", "libx11-6", "libxcomposite1",
+  "libxdamage1", "libxext6", "libxfixes3", "libxrandr2", "libgbm1",
+  "libpango-1.0-0", "libcairo2", "libasound2", "libexpat1",
+  # The one whose absence broke the cloud browser (v30.2 diagnosis).
+  "libatomic1",
+]
+
+[phases.build]
+cmds = [
+  # Download Chromium into the image, so the browser exists at
+  # runtime (pip only installs the Playwright package, not the
+  # browser itself). Non-fatal on purpose: if the download fails,
+  # the deploy must still succeed — the link reader keeps working
+  # and the browser tool reports its error plainly instead.
+  "python -m playwright install chromium || echo 'playwright browser install failed - link reader still works'",
+]
+
+[start]
+cmd = "python web.py"
