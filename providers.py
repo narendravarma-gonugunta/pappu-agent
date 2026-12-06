@@ -220,14 +220,14 @@ PROVIDERS = {
         "kind": "openai",
         "url": "https://integrate.api.nvidia.com/v1/chat/completions",
         "model": os.environ.get("NVIDIA_MODEL",
-                                "meta/llama-3.1-8b-instruct"),
+                                "nvidia/nemotron-3-ultra-550b-a55b"),
         "model_env": "NVIDIA_MODEL",
         "env": "NVIDIA_API_KEY",
         "key_url": "https://build.nvidia.com",
         "free_limit": "Free, rate-limited (limits shown in console)",
         "best_for": "Big open models (Llama, Kimi, DeepSeek, Nemotron)",
         "reasoning_model": "deepseek-ai/deepseek-r1",
-        "code_model": "meta/llama-3.3-70b-instruct",
+        "code_model": "nvidia/nemotron-3-ultra-550b-a55b",
     },
     "mistral": {
         "name": "Mistral",
@@ -296,9 +296,9 @@ PROVIDERS = {
 # inference, short chat); SMART = Gemini 2.5 Pro free tier (strongest
 # free frontier model — reasoning, Telugu/Tanglish understanding,
 # hard tasks; the reasoning chain in agent.py tries it FIRST).
-# Fallbacks: fast -> Groq 120b -> NVIDIA Llama 3.3 70B -> OpenRouter
+# Fallbacks: fast -> Groq 120b -> NVIDIA Nemotron 3 Ultra -> OpenRouter
 # :free -> the rest -> Gemini Flash; smart -> DeepSeek R1 -> Qwen3
-# -> Llama 3.3 70B -> Kimi K2 -> Gemini Flash. All 8 providers stay
+# -> Nemotron 3 Ultra -> Kimi K2 -> Gemini Flash. All 8 providers stay
 # available as options/fallbacks; only the defaults are fixed.
 # Paid frontier models (GPT-5, Claude Opus, etc.) are NOT free and
 # are NOT included anywhere in this agent.
@@ -317,7 +317,7 @@ REASONING_ORDER = [
     # the next model (see https://openrouter.ai/models?max_price=0).
     ("openrouter", "qwen/qwen3-235b-a22b:free"),
     ("groq", "llama-3.3-70b-versatile"),
-    ("nvidia", "meta/llama-3.3-70b-instruct"),
+    ("nvidia", "nvidia/nemotron-3-ultra-550b-a55b"),
     ("nvidia", "moonshotai/kimi-k2-instruct"),
     ("groq", "moonshotai/kimi-k2-instruct"),
     ("sambanova", "DeepSeek-R1"),
@@ -327,7 +327,7 @@ REASONING_ORDER = [
 ]
 CODE_ORDER = [
     ("mistral", "codestral-latest"),
-    ("nvidia", "meta/llama-3.3-70b-instruct"),
+    ("nvidia", "nvidia/nemotron-3-ultra-550b-a55b"),
     ("groq", "openai/gpt-oss-120b"),
     ("openrouter", "deepseek/deepseek-r1:free"),
     ("sambanova", "DeepSeek-V3.1"),
@@ -342,14 +342,14 @@ FAST_ORDER = ["groq", "openrouter", "nvidia", "mistral", "sambanova",
               "huggingface", "cloudflare"]
 
 # DEFAULT FAST CHAIN (best free + fastest): Groq 20b first, then
-# Groq 120b, NVIDIA Llama 3.3 70B, OpenRouter :free, then the rest.
+# Groq 120b, NVIDIA Nemotron 3 Ultra, OpenRouter :free, then the rest.
 # `model=None` means the provider's default free model. Gemini Flash
 # is the final fallback (agent.py). Two Groq entries on purpose:
 # 20b is the fastest; 120b is the bigger brain on the same key.
 FAST_CHAIN_ORDER = [
     ("groq", "openai/gpt-oss-20b"),
     ("groq", "openai/gpt-oss-120b"),
-    ("nvidia", "meta/llama-3.3-70b-instruct"),
+    ("nvidia", "nvidia/nemotron-3-ultra-550b-a55b"),
     ("openrouter", None),
     ("mistral", None),
     ("sambanova", None),

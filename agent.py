@@ -1571,7 +1571,7 @@ def chat_stream_fast_chain(message: str, save: bool = True, ctx=None):
     """Casual chat across ALL free providers, fastest first.
 
     DEFAULT FAST PATH: Groq gpt-oss-20b (fastest free inference),
-    then Groq 120b, NVIDIA Llama 3.3 70B, OpenRouter :free, then the
+    then Groq 120b, NVIDIA Nemotron 3 Ultra, OpenRouter :free, then the
     rest (only the ones with a key saved), and finally Gemini's fast
     no-tools stream. Keys are ONLY this user's own (ctx) — a user
     with no keys gets the clean "add a key in Settings" refusal,
@@ -1628,7 +1628,7 @@ def chat_stream_reasoning(message: str, save: bool = True, ctx=None):
 
     DEFAULT SMART PATH: Gemini 2.5 Pro (free tier — the strongest
     free frontier model), then DeepSeek R1 (OpenRouter :free /
-    NVIDIA), Qwen3-32B / Qwen3-235B, Llama 3.3 70B, Kimi K2, and
+    NVIDIA), Qwen3-32B / Qwen3-235B, Nemotron 3 Ultra, Kimi K2, and
     Gemini Flash last. Keys are ONLY this user's own (ctx). Same
     fallback notes as the fast chain.
     """
@@ -1678,7 +1678,7 @@ def chat_stream_reasoning(message: str, save: bool = True, ctx=None):
 def chat_stream_code(message: str, save: bool = True, ctx=None):
     """Code questions: best free code-capable model first.
 
-    Codestral via Mistral, Llama 3.3 70B via NVIDIA, gpt-oss-120b via
+    Codestral via Mistral, Nemotron 3 Ultra via NVIDIA, gpt-oss-120b via
     Groq, DeepSeek R1 via OpenRouter, then the rest; Gemini Flash
     last. Same fallback notes as the fast chain.
     """

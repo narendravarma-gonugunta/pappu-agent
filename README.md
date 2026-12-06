@@ -273,6 +273,12 @@ in Settings; only the defaults are fixed):
 
 ---
 
+## v36.2 — NVIDIA brain switched to Nemotron 3 Ultra
+
+**His ask (6 Dec ~19:55):** after watching an Instagram reel about NVIDIA Nemotron 3 Ultra, he said switch Pappu's NVIDIA brain to it. **Change (providers.py only):** the NVIDIA provider's default model, code model, and every fallback-chain entry that was `meta/llama-3.3-70b-instruct` (fast chain, reasoning chain, code chain) are now `nvidia/nemotron-3-ultra-550b-a55b` — the free NIM endpoint model (550B MoE, 1M context, tool calling, ~40 req/min, no card; verified against NVIDIA's own free-endpoint list and the model page). Groq stays the fastest first answer and Gemini the smartest; Nemotron is the NVIDIA backup behind them. The laptop single-user agent was NOT changed — it still uses Llama there. Honest limits: Nemotron is text-only (no images/audio), it is a 550B model so it answers slower than the 70B Llama did, and a live NVIDIA call was not made from this VM (no key here) — the Settings → NVIDIA Test button verifies the saved key against the new model after deploy.
+
+---
+
 ## v36 — LinkedIn + career-portal applying, and Gmail login like Muse
 
 **The design rule for this version (the user's own words): the app must NOT feel like a clone — it should work like Muse does.** Chat-first, plain language, no confusing setup screens. For everything new here, the user talks in chat and the app does the work and says plainly what happened or what it still needs from him — instead of dumping a complicated settings flow on him. Where a step needs him (CAPTCHA, verification, OTP), the app says so plainly in chat and waits. The home page stays chat-only like Muse's. Honest limit he was also told: Muse's own voice, its full memory here, Meta's models and live-call ability cannot be copied — but everything he actually uses (chat, Gmail, browser, saved logins, jobs, YouTube, English, voice, memory) should work the way Muse does it.

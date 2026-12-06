@@ -111,7 +111,7 @@ def _needs_strong_model(msg):
 
 
 # Code questions: route to the best free code model (Codestral,
-# Llama 3.3 70B, gpt-oss-120b, DeepSeek R1) instead of the small
+# Nemotron 3 Ultra, gpt-oss-120b, DeepSeek R1) instead of the small
 # fast chat model. Word-boundary match, like _TASK_RE.
 _CODE_RE = re.compile(
     r"\b(code|coding|python|javascript|java|c\+\+|function|debug|"
@@ -612,7 +612,7 @@ svg{display:block}
 <div style="display:flex;gap:8px;align-items:center"><input class="inp" id="setOpenRouter" type="password" placeholder="OpenRouter API key" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="keyEye" onclick="toggleKey('openrouter', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#e2e8f0;border-radius:10px;padding:10px 12px;font-size:16px;cursor:pointer" title="Show key">👁️</button><button type="button" class="keyTest" onclick="testKey('openrouter', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#22d3ee;border-radius:10px;padding:10px 12px;font-size:14px;cursor:pointer" title="Test this key">Test</button></div>
 <p class="note">Free, no card needed — get one at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener" style="color:#22d3ee">OpenRouter</a>. Many free models, incl. DeepSeek R1 (reasoning).</p>
 <div style="display:flex;gap:8px;align-items:center"><input class="inp" id="setNvidia" type="password" placeholder="NVIDIA API key" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="keyEye" onclick="toggleKey('nvidia', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#e2e8f0;border-radius:10px;padding:10px 12px;font-size:16px;cursor:pointer" title="Show key">👁️</button><button type="button" class="keyTest" onclick="testKey('nvidia', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#22d3ee;border-radius:10px;padding:10px 12px;font-size:14px;cursor:pointer" title="Test this key">Test</button></div>
-<p class="note">Free, no card needed — get one at <a href="https://build.nvidia.com" target="_blank" rel="noopener" style="color:#22d3ee">NVIDIA NIM</a>. Big open models (Llama, DeepSeek R1, Kimi).</p>
+<p class="note">Free, no card needed — get one at <a href="https://build.nvidia.com" target="_blank" rel="noopener" style="color:#22d3ee">NVIDIA NIM</a>. Big open models (Nemotron 3 Ultra, Llama, DeepSeek R1, Kimi).</p>
 <div style="display:flex;gap:8px;align-items:center"><input class="inp" id="setMistral" type="password" placeholder="Mistral API key" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="keyEye" onclick="toggleKey('mistral', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#e2e8f0;border-radius:10px;padding:10px 12px;font-size:16px;cursor:pointer" title="Show key">👁️</button><button type="button" class="keyTest" onclick="testKey('mistral', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#22d3ee;border-radius:10px;padding:10px 12px;font-size:14px;cursor:pointer" title="Test this key">Test</button></div>
 <p class="note">Free mode — get one at <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener" style="color:#22d3ee">Mistral Console</a>. Best free code model (Codestral).</p>
 <div style="display:flex;gap:8px;align-items:center"><input class="inp" id="setSambaNova" type="password" placeholder="SambaNova API key" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="keyEye" onclick="toggleKey('sambanova', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#e2e8f0;border-radius:10px;padding:10px 12px;font-size:16px;cursor:pointer" title="Show key">👁️</button><button type="button" class="keyTest" onclick="testKey('sambanova', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#22d3ee;border-radius:10px;padding:10px 12px;font-size:14px;cursor:pointer" title="Test this key">Test</button></div>
@@ -2291,7 +2291,7 @@ class H(BaseHTTPRequestHandler):
                 gen = chat_stream(msg, ctx=ctx)
             elif _needs_code(msg):
                 # Code question: best free code model first
-                # (Codestral / Llama 3.3 70B / gpt-oss-120b / R1).
+                # (Codestral / Nemotron 3 Ultra / gpt-oss-120b / R1).
                 gen = chat_stream_code(msg, ctx=ctx)
             elif _needs_reasoning(msg):
                 # Long complex question: best free reasoning model
