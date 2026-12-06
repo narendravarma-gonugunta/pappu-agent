@@ -1585,6 +1585,16 @@ def chat_stream_fast_chain(message: str, save: bool = True, ctx=None):
     import providers
     from memory import save_exchange
 
+    cap = _capability_reply(message, ctx)
+    if cap is not None:
+        # v36.1: fixed true answer — never spend a provider call on
+        # a question about what Pappu can do, and never let a model
+        # guess wrong about it.
+        if save:
+            save_exchange(message, cap, ctx)
+        yield cap
+        return
+
     keys = _provider_keys(ctx)
     have = set(providers.available_fast_providers(keys))
     ordered = [(pid, model) for pid, model in providers.FAST_CHAIN_ORDER
@@ -1718,6 +1728,112 @@ def fast_text(message: str, ctx=None) -> str:
     raise AgentError("No fast free provider could answer.")
 
 
+# v36.1 — deterministic YES answers for capability questions.
+# Live bug of 6 Dec 17:19/17:22: on the Gemini-busy fallback path
+# the model answered from the short fast prompt, which said nothing
+# about what Pappu can do — so it invented "I'm not a
+# job-applying robot" and "I don't run a browser you can peek
+# at". A model may still guess wrong, so questions about Pappu's
+# own features get a fixed true answer server-side, on EVERY path
+# (tool-path fallback, fast chain, fast stream, chat_once). The
+# fast prompt carries the same lines so a model answering directly
+# agrees.
+_APPLY_Q_RE = re.compile(
+    r"(apply\b.{0,40}\bjob|\bjob.{0,30}\bapply\b"
+    r"|apply\s+for\s+me\b|apply\s+to\s+this\b|able to apply\b)", re.I)
+_BROWSER_Q_RE = re.compile(
+    r"((show|see|saw|open|watch).{0,25}\b(your\s+)?browser\b"
+    r"|your browser\b|browser view\b|can you browse\b"
+    r"|do you (have|run) a browser\b)", re.I)
+_GMAIL_CAP_Q_RE = re.compile(
+    r"\b(can you|are you able to|do you|can u|are u able)\b"
+    r".{0,25}\b(read|check|see|access|open)\b.{0,20}\b(gmail|mail|emails?)\b",
+    re.I)
+_ENGLISH_Q_RE = re.compile(
+    r"(teach(ing)?\s+me\s+english|learn\s+english|english\s+lesson"
+    r"|can you teach.{0,20}english|practice\s+english)", re.I)
+_DOC_Q_RE = re.compile(
+    r"(write|make|create).{0,30}\b(document|pdf|note|letter)\b", re.I)
+# Words that make a Gmail message a request for REAL mail, not a
+# capability question ("can you check my unread mails" wants the
+# mails; "can you read my Gmail" asks whether the feature exists).
+_DATA_SPEC = ("unread", "otp", "code", "latest", "recent", "today",
+              "from ", "subject", "inbox")
+
+
+def _capability_reply(message: str, ctx=None):
+    """Fixed true answer for 'can you do X' questions about Pappu's
+    own features. Returns the reply text, or None when the message
+    is not a capability question (the caller then answers normally).
+    Never invents: every line describes a feature that really
+    exists in this app."""
+    if not message:
+        return None
+    low = (message or "").lower()
+    profile = ctx.profile if ctx is not None else {}
+    try:
+        from auto_submit import auto_submit_enabled
+        _auto_on = auto_submit_enabled(profile)
+    except Exception:
+        _auto_on = False
+    if _APPLY_Q_RE.search(message):
+        submit = (
+            "Auto-submit is ON in your Settings, so once a role "
+            "passes the checks I can submit it for you."
+            if _auto_on else
+            "Auto-submit is OFF, so I'll fill the form and stop — "
+            "you click Submit yourself.")
+        return (
+            "Yes bro — I can apply for jobs for you. Send me the job "
+            "link and I'll apply through LinkedIn Easy Apply or the "
+            "company's career portal — only roles posted in the last "
+            "48 hours, honest fit 100, salary £35,000 (or the "
+            "advertised maximum when lower), UK only, no invented "
+            "skills, no casino, no duplicates. " + submit +
+            " Or tell me the role and I'll find one for you.")
+    if _BROWSER_Q_RE.search(message):
+        return (
+            "Yes bro — I do run a browser, and you can watch it live "
+            "in the Browser view (menu → 🌐 Browser): the page I'm "
+            "on, a screenshot at each step, and what I'm doing. Ask "
+            "me to open a site or paste a link and I'll show it "
+            "there.")
+    if _GMAIL_CAP_Q_RE.search(message):
+        # A bare "can you read my Gmail" asks whether the feature
+        # exists; a request naming actual mail (unread, OTP, a
+        # sender) is a data request for the Gmail tools, not here.
+        if not any(s in low for s in _DATA_SPEC):
+            try:
+                from google_oauth import get_google_status
+                _connected = bool(
+                    get_google_status(ctx.user_id).get("connected")) \
+                    if ctx is not None else False
+            except Exception:
+                _connected = False
+            if _connected:
+                return (
+                    "Yes bro — I can read your Gmail. Your Google is "
+                    "connected, so ask me for your unread mails, a "
+                    "search, or an OTP code and I'll pull it.")
+            return (
+                "Yes bro — I can read your Gmail (unread mails, "
+                "search, OTP codes). Connect Google in Settings → "
+                "Google, or save your Gmail login in Settings → "
+                "Gmail login, and then just ask me in chat.")
+    if _ENGLISH_Q_RE.search(message):
+        return (
+            "Yes bro — I teach English. Open menu → Learn English "
+            "for today's lesson, or ask me here and I'll give you a "
+            "word, a practice sentence and a speaking tip — and your "
+            "streak grows when you finish a lesson.")
+    if _DOC_Q_RE.search(message):
+        return (
+            "Yes bro — I can write documents and PDFs for you "
+            "(notes, CVs, letters) and save them in your files. "
+            "Tell me what you want in it and I'll write it.")
+    return None
+
+
 def _gmail_tool_fallback(message: str, ctx=None):
     """When Gemini is busy before any tool ran, answer a Gmail
     question straight from the Gmail tools — no model needed for
@@ -1738,6 +1854,13 @@ def _gmail_tool_fallback(message: str, ctx=None):
     low = (message or "").lower()
     if not any(w in low for w in ("gmail", "mail", "otp", "email",
                                   "inbox", "unread")):
+        return None
+    # v36.1: a bare "can you read my Gmail" asks whether the feature
+    # exists, not for any actual mail — let the fixed capability
+    # reply answer that instead of a mail list. A request naming
+    # real mail (unread, OTP, a sender) still gets real mails here.
+    if (_GMAIL_CAP_Q_RE.search(message)
+            and not any(s in low for s in _DATA_SPEC)):
         return None
     # OTP first — the most time-critical read.
     if "otp" in low or "code" in low or "verification" in low:
@@ -1781,6 +1904,13 @@ def _provider_fallback(message: str, ctx=None):
     """Answer via the free-provider chain when Gemini is overloaded.
     Yields a short note plus the chain's reply. Raises AgentError if
     no provider could answer."""
+    cap = _capability_reply(message, ctx)
+    if cap is not None:
+        # v36.1: capability questions get the fixed true answer —
+        # the fallback model must never invent a "can't".
+        yield ("(Gemini was busy, so here is the straight answer:)\n\n"
+               + cap)
+        return
     yield ("Gemini busy ga undi bro (high demand) — vere free provider "
            "tho reply isthunna:\n\n")
     yield from chat_stream_fast_chain(message, save=False, ctx=ctx)
@@ -1991,7 +2121,46 @@ def _fast_system_prompt(ctx=None, message=None) -> str:
             "step-by-step how-to guide for the user to do it manually, "
             "and never claim a connection is off when the status line "
             "below says it is connected.")
-    return who + "\n" + _google_status_line(ctx) + _language_line(
+    # v36.1 — what Pappu CAN do, one line per capability. The full
+    # tool-path prompt says this already, but this fast prompt never
+    # did — so any capability question answered on a fallback
+    # provider (Groq etc.) wrongly said "I can't". Every provider
+    # path reads this prompt, so the answer is the same whoever
+    # answers.
+    try:
+        from auto_submit import auto_submit_enabled
+        _auto_on = auto_submit_enabled(profile)
+    except Exception:
+        _auto_on = False
+    _submit_line = (
+        "Auto-submit is ON in their Settings, so you may submit an "
+        "application yourself once the checks pass."
+        if _auto_on else
+        "Auto-submit is OFF, so you fill the form and stop for the "
+        "user's own submit click.")
+    caps = (
+        "What you CAN do — say YES plainly when asked, never say you "
+        "can't: (1) Apply for jobs — LinkedIn Easy Apply and company "
+        "career portals through the browser (only roles posted in "
+        "the last 48 hours, honest fit 100, salary GBP 35,000 or the "
+        "advertised maximum when lower, UK only, no invented skills, "
+        "no casino employers, no duplicates). " + _submit_line +
+        " When asked if you can apply, offer to do it and ask for "
+        "the job link. Never say you are not a job-applying robot "
+        "or that you can't hit Apply. "
+        "(2) Read their Gmail — unread mails, search, OTP codes — "
+        "through Connect Google or the saved Gmail login in "
+        "Settings. "
+        "(3) You DO run a browser: when you browse, the user can "
+        "watch live in the Browser view (menu → 🌐 Browser) — the "
+        "page, a screenshot per step, and what you are doing. Never "
+        "say you don't have a browser. "
+        "(4) Teach English — a daily lesson, practice corrections "
+        "and a streak (menu → Learn English). "
+        "(5) Write documents and PDFs for the user (notes, CVs, "
+        "letters) and save them in their files. "
+    )
+    return who + caps + "\n" + _google_status_line(ctx) + _language_line(
         message, profile)
 
 
@@ -2010,6 +2179,15 @@ def chat_stream_fast(message: str, save: bool = True, ctx=None,
     """
     message = _expand_links(message, ctx)
     from memory import save_exchange
+
+    cap = _capability_reply(message, ctx)
+    if cap is not None:
+        # v36.1: fixed true answer on the fast stream too (Telugu /
+        # Tanglish / long capability questions land here).
+        if save:
+            save_exchange(message, cap, ctx)
+        yield cap
+        return
 
     try:
         client = _client(ctx)  # key check first (see chat_stream)
@@ -2087,6 +2265,13 @@ def chat_once(message: str, history=None, ctx=None):
     message = _expand_links(message, ctx)
     from memory import recall, save_exchange
     from tools import load_profile
+
+    cap = _capability_reply(message, ctx)
+    if cap is not None:
+        # v36.1: /api/chat answers capability questions with the
+        # fixed true answer, whatever Gemini's state is.
+        save_exchange(message, cap, ctx)
+        return cap
 
     try:
         client = _client(ctx)  # key check first (see chat_stream)

@@ -62,8 +62,11 @@ from tools import app_dir, list_todos
 # casual chat. Casual chat takes the fast no-tools stream.
 _TASK_WORDS = ("job", "jobs", "todo", "to-do", "reply", "draft",
                "youtube", "video", "search", "remember", "apply",
-               "find", "plan", "gmail", "email", "call", "cv",
+               "find", "plan", "gmail", "email", "mail", "call", "cv",
                "mails", "unread", "otp")
+# "mail" (v36.1): "read my mail" takes the tool path, so the Gmail
+# tools — and the busy-Gemini mail fallback, which lists real mail
+# — answer it instead of a fast-chain guess.
 # Word-boundary match only: "call" must not match "recall",
 # "plan" must not match "planet", etc. Otherwise casual chat
 # accidentally takes the slow tool path instead of fast Groq.

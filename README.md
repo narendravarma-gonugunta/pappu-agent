@@ -256,6 +256,23 @@ in Settings; only the defaults are fixed):
 
 ---
 
+## v36.1 — Capability answers stop lying on the fallback path
+
+**Live bug (6 Dec ~17:19, verified on the live app):** the user asked "Are you able to apply jobs" and Pappu replied "Bro, I'm not a job-applying robot, so I can't hit "Apply" for you." — while Gemini was busy, so the answer came from the Groq fallback chain. **Second live proof (6 Dec ~17:22, his own screenshot):** "I want to saw your browser" → "Bro, I don't actually run a browser you can peek at." and "Apply a job for me" → the same "not a job-applying robot" reply. His verdict: "No la jobs apply cheyadu antha" (it doesn't apply jobs at all).
+
+**Root cause:** the v36 job-applying line ("Job applying and Gmail work like Muse...") lives only in the full Gemini tool-path system prompt. The short fast prompt (`_fast_system_prompt`, used by `chat_stream_fast` and every fallback provider) said nothing about what Pappu can do — so any capability question answered on a fallback provider guessed "I can't".
+
+**Fix (agent.py, web.py, browser_tools.py):**
+- The fast prompt now states every capability in one line each: jobs (LinkedIn Easy Apply + company portals, with the gates and the auto-submit state), Gmail reading, the Browser view, Learn English, documents. Every provider path reads this prompt, so the answer is the same whoever answers.
+- New `_capability_reply()` — a deterministic YES for questions about Pappu's own features (apply jobs, show the browser, read Gmail, teach English, write documents). It runs server-side before any model call, on every path: the Gemini-busy fallback (`_provider_fallback`), the fast provider chain (`chat_stream_fast_chain`), the fast Gemini stream (`chat_stream_fast`), and the non-streaming `/api/chat` (`chat_once`). A model can no longer invent a "can't" for a feature that exists.
+- Gmail data requests still get real mail, not a YES: `_gmail_tool_fallback` now skips bare capability questions ("can you read my Gmail") so the fixed reply answers those, while requests naming real mail ("unread mails", OTP, a sender) still list real mails.
+- Router: "mail" joins the task words, so "read my mail" takes the tool path and the busy-Gemini mail fallback answers with real mail instead of a fast-chain guess.
+- When Pappu opens a page, the browse tool result now tells the model the user can watch live in the Browser view (menu → 🌐 Browser), so the chat reply says so.
+
+**Home page stays chat-only** — no new screens, no boxes; the fix touches prompts, the router and one tool-result line only. Honest limits: the deterministic reply answers capability questions; actually applying still goes through the browser tools and needs the gates (48h, honest fit 100, salary £35,000 or advertised max, UK only, no casino, no duplicates, CAPTCHA/verification still need the user). On the busy path the reply asks for the job link instead of claiming an application happened.
+
+---
+
 ## v36 — LinkedIn + career-portal applying, and Gmail login like Muse
 
 **The design rule for this version (the user's own words): the app must NOT feel like a clone — it should work like Muse does.** Chat-first, plain language, no confusing setup screens. For everything new here, the user talks in chat and the app does the work and says plainly what happened or what it still needs from him — instead of dumping a complicated settings flow on him. Where a step needs him (CAPTCHA, verification, OTP), the app says so plainly in chat and waits. The home page stays chat-only like Muse's. Honest limit he was also told: Muse's own voice, its full memory here, Meta's models and live-call ability cannot be copied — but everything he actually uses (chat, Gmail, browser, saved logins, jobs, YouTube, English, voice, memory) should work the way Muse does it.

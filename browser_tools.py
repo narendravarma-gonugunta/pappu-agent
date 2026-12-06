@@ -370,7 +370,13 @@ def browser(action, url="", selector="", text="", headed=False,
         except Exception as e:
             return _err(f"Could not open {url}: {e}")
         result = {"ok": True, "url": page.url, "title": page.title(),
-                  "text_preview": _page_text(page, 2000)}
+                  "text_preview": _page_text(page, 2000),
+                  # v36.1: tell the model the user can watch this
+                  # live in the Browser view — so the chat reply
+                  # says so instead of only describing the page.
+                  "watch": ("The user can watch this live in the "
+                            "Browser view (menu → 🌐 Browser) — tell "
+                            "them so when you reply.")}
         notice = _blocked_notice(page)
         if notice:
             result["blocked_notice"] = notice
