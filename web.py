@@ -47,6 +47,11 @@ from auth import (COOKIE_NAME, AuthError, build_context, clear_session_cookie_he
                   create_session, create_user, delete_session,
                   get_user_by_token, session_cookie_header, verify_user,
                   reset_password)
+from google_oauth import (GoogleError, GoogleNotConfigured,
+                          build_auth_url, consume_state, disconnect_google,
+                          exchange_code_for_tokens, get_google_status,
+                          get_profile_email, google_configured,
+                          save_google_tokens)
 from keys import (KeyStoreError, get_masked_keys, get_user_keys,
                   keys_available, set_user_keys)
 from logins import (delete_login, list_logins, logins_available,
@@ -271,6 +276,24 @@ def _set_auto_submit(ctx, on):
 
 def _is_paused(ctx):
     return bool(_load_json("paused.json", {}, ctx).get("paused"))
+
+
+def _google_error_page(message):
+    """Small plain HTML page for Google OAuth failures (v35): the
+    Connect button navigates here instead of crashing, so the user
+    always sees what went wrong and a way back. The message is
+    escaped — it never contains a token or secret."""
+    import html
+    safe = html.escape(str(message or "Google sign-in failed."))
+    return ("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, "
+            "initial-scale=1'><title>Pappu — Google</title>"
+            "<style>body{background:#0f172a;color:#e2e8f0;"
+            "font-family:sans-serif;padding:32px 20px;text-align:center}"
+            "a{color:#22d3ee}</style></head><body>"
+            f"<h2>🐼 Google connection</h2><p>{safe}</p>"
+            "<p><a href='/'>← Back to Pappu</a></p>"
+            "</body></html>")
 
 
 def _edge_tts_mp3(text, voice="en-IN-NeerjaNeural"):
@@ -630,6 +653,10 @@ svg{display:block}
 <button class="go" onclick="saveLogin()">Save login</button>
 <p class="note" id="loginsStatus"></p>
 <div id="loginsBody" style="margin-top:12px"></div>
+<h3 style="color:#a5f3fc;margin:18px 2px 10px;font-size:15px">Google</h3>
+<p class="note">Connect your Google account once — Gmail, Calendar and Drive, read-only. Pappu can then read your mail (including OTP codes for job-site logins), show your upcoming events, and find your Drive files. It cannot send mail or change anything. Your Google tokens stay encrypted on the server, only you can use them, and you can disconnect any time.</p>
+<div style="display:flex;gap:8px"><button class="go" onclick="connectGoogle()" style="flex:1">Connect Google</button><button class="go" onclick="disconnectGoogle()" style="flex:1;background:linear-gradient(90deg,#334155,#1e293b)">Disconnect</button></div>
+<p class="note" id="googleStatus"></p>
 <h3 style="color:#a5f3fc;margin:18px 2px 10px;font-size:15px">Account</h3>
 <div class="row"><b id="acctEmail"></b></div>
 <button class="go" onclick="signOut()" style="background:linear-gradient(90deg,#b91c1c,#7f1d1d)">Sign out</button>
@@ -1120,6 +1147,7 @@ async function loadSettings(){
   if(a && typeof a.on === 'boolean') document.getElementById('setAutoSubmit').checked = a.on;
   await refreshKeyStatus();
   await loadLogins();
+  await loadGoogle();
 }
 async function setAutoSubmit(){
   var on = document.getElementById('setAutoSubmit').checked;
@@ -1307,12 +1335,46 @@ async function delSavedLogin(id){
   await api('/api/logins/delete', {id: id});
   loadLogins();
 }
+// Google (v35): one Connect links Gmail + Calendar + Drive
+// (read-only). Status shows which of the three are covered.
+// After a Connect redirect back from Google (?google=connected),
+// show the result once and clean the URL.
+async function loadGoogle(){
+  var s = document.getElementById('googleStatus');
+  if(!s) return;
+  var d = await api('/api/google/status');
+  if(!d || d.error){ s.textContent = 'Could not load Google status — ' + ((d && d.error) || 'try again'); return; }
+  if(d.connected){
+    var parts = [];
+    if(d.gmail) parts.push('Gmail');
+    if(d.calendar) parts.push('Calendar');
+    if(d.drive) parts.push('Drive');
+    s.textContent = '✅ Connected: ' + (d.email || '') + ' — ' + (parts.join(', ') || 'Google') + ' ready.';
+  } else {
+    s.textContent = 'Not connected — tap Connect Google to link Gmail, Calendar and Drive (read-only).';
+  }
+  try{
+    var q = new URLSearchParams(location.search);
+    if(q.get('google') === 'connected') s.textContent = '✅ Google connected — Gmail, Calendar and Drive are ready.';
+    if(q.get('google')) history.replaceState({}, '', '/');
+  }catch(e){}
+}
+function connectGoogle(){ window.location.href = '/api/google/connect'; }
+async function disconnectGoogle(){
+  var s = document.getElementById('googleStatus');
+  var d = await api('/api/google/disconnect', {});
+  if(d && d.ok){ await loadGoogle(); }
+  else if(s) s.textContent = 'Could not disconnect — ' + ((d && d.error) || 'try again');
+}
 async function signOut(){
   try{ await fetch('/api/auth/signout', {method:'POST'}); }catch(e){}
   window.location.href = '/signin';
 }
 // If the session expired while this page was open, go to sign-in.
 (async function(){ try{ var r = await fetch('/api/auth/me'); if(!r.ok) window.location.href = '/signin'; }catch(e){} })();
+// After a Google Connect redirect back (?google=connected), open
+// Settings so the result shows right away.
+(function(){ try{ if(new URLSearchParams(location.search).get('google')) openScreen('settings'); }catch(e){} })();
 </script></body></html>"""
 
 
@@ -1560,6 +1622,68 @@ class H(BaseHTTPRequestHandler):
             if item is None:
                 return self._send_json({"error": "No such login."}, 404)
             self._send_json(item)
+        elif p in ("/api/google/connect", "/api/gmail/connect"):
+            # Google OAuth start (v35): send the browser to Google's
+            # sign-in. When the server has no OAuth client yet, show
+            # the plain setup message instead of crashing.
+            try:
+                url = build_auth_url(ctx.user_id)
+            except GoogleNotConfigured as e:
+                return self._send(
+                    _google_error_page(str(e)), 200, "text/html")
+            except KeyStoreError as e:
+                return self._send(
+                    _google_error_page(str(e)), 200, "text/html")
+            self.send_response(302)
+            self.send_header("Location", url)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif p in ("/api/google/callback", "/api/gmail/callback"):
+            # Google OAuth callback (v35): Google redirects here
+            # after the user signs in. The state token must match
+            # this signed-in user; the code is swapped for tokens
+            # and stored encrypted; then back to the app.
+            q = parse_qs(urlparse(self.path).query)
+            if q.get("error", [""])[0]:
+                return self._send(_google_error_page(
+                    "Google sign-in was cancelled or refused: "
+                    + q.get("error", [""])[0]), 200, "text/html")
+            code = q.get("code", [""])[0]
+            state = q.get("state", [""])[0]
+            if not code or not consume_state(state, ctx.user_id):
+                return self._send(_google_error_page(
+                    "This Google sign-in link expired or was already "
+                    "used — tap Connect Google in Settings and try "
+                    "again."), 200, "text/html")
+            try:
+                tokens = exchange_code_for_tokens(code)
+                email = get_profile_email(tokens["access_token"])
+                save_google_tokens(ctx.user_id, tokens, email)
+            except GoogleNotConfigured as e:
+                return self._send(
+                    _google_error_page(str(e)), 200, "text/html")
+            except KeyStoreError as e:
+                return self._send(
+                    _google_error_page(str(e)), 200, "text/html")
+            except GoogleError as e:
+                return self._send(
+                    _google_error_page(str(e)), 200, "text/html")
+            except Exception as e:
+                return self._send(
+                    _google_error_page(f"Google sign-in failed: {e}"),
+                    200, "text/html")
+            self.send_response(302)
+            self.send_header("Location", "/?google=connected")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif p in ("/api/google/status", "/api/gmail/status"):
+            # Google connection status for Settings: connected?
+            # which Google account? which of Gmail / Calendar /
+            # Drive are covered? Never any token value.
+            try:
+                self._send_json(get_google_status(ctx.user_id))
+            except KeyStoreError as e:
+                self._send_json({"error": str(e)}, 503)
         elif p == "/api/english":
             import learn_english
             self._send_json(learn_english.get_state(ctx.user_id))
@@ -1742,6 +1866,15 @@ class H(BaseHTTPRequestHandler):
                 return self._send_json({"error": str(e)}, 503)
             if not ok:
                 return self._send_json({"error": "No such login."}, 404)
+            return self._send_json({"ok": True})
+        if path in ("/api/google/disconnect", "/api/gmail/disconnect"):
+            # Disconnect Google (v35): revoke the token at Google
+            # (best effort) and delete the stored tokens. The user
+            # reconnects from Settings whenever they want.
+            try:
+                disconnect_google(ctx.user_id)
+            except KeyStoreError as e:
+                return self._send_json({"error": str(e)}, 503)
             return self._send_json({"ok": True})
         if path == "/api/english/language":
             import learn_english

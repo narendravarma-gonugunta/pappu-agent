@@ -523,6 +523,11 @@ def _system_instruction(profile, ctx=None):
         + auto_line
         + "Use your tools for live information; say plainly when you do "
         + "not know something."
+        + " When you cannot do something because a connection is missing "
+        + "(Google/Gmail not connected, no AI key saved, etc.), say "
+        + "plainly what is missing and point the user to Settings — "
+        + "never write a generic step-by-step how-to guide for them to "
+        + "do it manually."
         + _clown_lines(profile)
     )
 
@@ -573,8 +578,20 @@ def _function_declarations():
              ["song"]),
         decl("speak", "Speak text aloud in the agent's own voice (free Edge neural voice, offline fallback).",
              {"text": S(type=STR, description="Text to speak")}, ["text"]),
-        decl("get_otp", "Read the latest one-time passcode (OTP) from the user's Gmail (last 15 minutes). Use it only to finish a job-site login they asked for.",
+        decl("get_otp", "Read the latest one-time passcode (OTP) from the user's Gmail (last 15 minutes). Use it only to finish a job-site login they asked for. Works only after the user connects Google in Settings — if it is not connected, say so plainly instead of writing a how-to guide.",
              {}, []),
+        decl("gmail_search", "Search the user's Gmail inbox (read-only). Use it when they ask to read, check or search their mail — 'check my mail', 'any mail from X?', 'read my gmail'. Returns from / subject / date / snippet for the newest matches. Works only after the user connects Google in Settings — if it is not connected, say so plainly and point to Settings, never write a how-to guide instead.",
+             {"query": S(type=STR, description="Gmail search, e.g. 'from:linkedin' or 'interview'"),
+              "n": S(type=INT, description="Max results, default 5")},
+             ["query"]),
+        decl("gmail_get_otp", "Read the latest one-time passcode (OTP) from the user's Gmail (last 15 minutes). Same as get_otp — use it only to finish a job-site login they asked for. Works only after the user connects Google in Settings.",
+             {}, []),
+        decl("calendar_list", "List the user's upcoming Google Calendar events (title, start/end time, attendees). Read-only. Works only after the user connects Google in Settings — if it is not connected, say so plainly and point to Settings.",
+             {"n": S(type=INT, description="Max events, default 10")},
+             []),
+        decl("drive_search", "Search the user's Google Drive files by name (read-only). Returns name / type / modified / link. Works only after the user connects Google in Settings — if it is not connected, say so plainly and point to Settings.",
+             {"query": S(type=STR, description="File name to look for, e.g. 'CV' or 'offer letter'")},
+             ["query"]),
         decl("browse", "Control a real Chromium browser on the user's computer (Playwright). Use it ONLY for a site/task they named. Actions: open, fill, click, text, screenshot, wait, status, close. RULES: never type or handle passwords — if a page needs a login, stop and tell the user to log in once in that browser; never auto-submit a job application, send a message, or pay for anything unless the user explicitly told you to do THAT action (pass confirm=true only then — filling a form is fine without it); never work around captchas or bot checks — if a site blocks you, say so plainly. AUTO-SUBMIT (v30, per-user, OFF by default): a job-application submit/apply click may go through WITHOUT confirm=true ONLY when the user turned auto-submit on in their own Settings AND check_auto_submit allowed that exact job for them — pass auto_submit='true' only then, and only for that job's page. Every other consequential click (send / pay / checkout / purchase / post / publish) still needs confirm=true. The browser keeps its own logged-in profile between runs.",
              {"action": S(type=STR, description="open, fill, click, text, screenshot, wait, status or close"),
               "url": S(type=STR, description="Full http(s) URL, for open"),
@@ -648,6 +665,78 @@ def _function_declarations():
     ]
 
 
+def _google_tool_result(ctx, service, fn):
+    """Run one Google tool call and return its JSON string.
+
+    The one rule that matters (v35): when Google is not connected
+    for this user, the result says so plainly and points to
+    Settings — it never becomes a how-to guide for the user to do
+    the job manually. Same for any other Google failure: a short
+    plain error, never a traceback.
+    """
+    if ctx is None:
+        return json.dumps({
+            "error": "No signed-in user — sign in first."})
+    try:
+        from google_oauth import GoogleError, GoogleNotConnected
+    except Exception as e:
+        return json.dumps({"error": f"Google tools are unavailable: {e}"})
+    try:
+        return fn()
+    except GoogleNotConnected as e:
+        return json.dumps({"error": str(e)})
+    except GoogleError as e:
+        return json.dumps({"error": str(e)})
+    except Exception as e:
+        return json.dumps(
+            {"error": f"Could not read Google {service}: {e}"})
+
+
+def _gmail_otp_result(ctx):
+    """Latest OTP from the user's Gmail (last 15 min), via the
+    connected Google account. Passwords are never handled."""
+    def run():
+        from google_oauth import gmail_otp_for_user
+        found = gmail_otp_for_user(ctx.user_id)
+        if not found:
+            return json.dumps({
+                "error": "No OTP found in Gmail in the last 15 minutes. "
+                         "Gmail may be connected but no code arrived."})
+        return json.dumps(found)
+    return _google_tool_result(ctx, "gmail", run)
+
+
+def _gmail_search_json(ctx, args):
+    from google_oauth import gmail_search_for_user
+    query = str(args.get("query", "") or "").strip()
+    n = int(args.get("n", 5) or 5)
+    items = gmail_search_for_user(ctx.user_id, query, n)
+    if not items:
+        return json.dumps({"results": [],
+                           "note": "No mail matched that search."})
+    return json.dumps({"results": items})
+
+
+def _calendar_json(ctx, args):
+    from google_oauth import calendar_for_user
+    n = int(args.get("n", 10) or 10)
+    events = calendar_for_user(ctx.user_id, n)
+    if not events:
+        return json.dumps({"events": [],
+                           "note": "No upcoming events."})
+    return json.dumps({"events": events})
+
+
+def _drive_json(ctx, args):
+    from google_oauth import drive_search_for_user
+    query = str(args.get("query", "") or "").strip()
+    files = drive_search_for_user(ctx.user_id, query, 10)
+    if not files:
+        return json.dumps({"files": [],
+                           "note": "No files matched that name."})
+    return json.dumps({"files": files})
+
+
 def _run_tool(name, args, ctx=None):
     """Execute one tool call and return a JSON string result.
 
@@ -700,17 +789,19 @@ def _run_tool(name, args, ctx=None):
     if name == "speak":
         return speak(args.get("text", ""))
     if name == "get_otp":
-        try:
-            from gmail_tools import find_otp
-        except Exception as e:
-            return json.dumps({"error": f"Gmail not available: {e}"})
-        try:
-            found = find_otp(ctx=ctx)
-        except Exception as e:
-            return json.dumps({"error": f"Could not read Gmail: {e}"})
-        if not found:
-            return json.dumps({"error": "No OTP found in Gmail in the last 15 minutes. Gmail may not be connected yet for this user, or no code arrived."})
-        return json.dumps(found)
+        # v35: Gmail OTP now reads through the connected Google
+        # account (google_oauth, encrypted per-user tokens) instead
+        # of the old google-api-client token.json flow, which never
+        # worked on the cloud. Passwords are never handled.
+        return _gmail_otp_result(ctx)
+    if name == "gmail_get_otp":
+        return _gmail_otp_result(ctx)
+    if name == "gmail_search":
+        return _google_tool_result(ctx, "gmail", lambda: _gmail_search_json(ctx, args))
+    if name == "calendar_list":
+        return _google_tool_result(ctx, "calendar", lambda: _calendar_json(ctx, args))
+    if name == "drive_search":
+        return _google_tool_result(ctx, "drive", lambda: _drive_json(ctx, args))
     if name == "check_auto_submit":
         # Auto-submit gate (v30): reads ONLY the calling user's own
         # profile (fresh from their profile.json, so a Settings flip
@@ -1643,7 +1734,11 @@ def _fast_system_prompt(ctx=None) -> str:
     who += ("Tone: warm, casual, playful, short human messages in "
             "Tanglish (Telugu mixed with English), call them bro. "
             "Never claim skills they do not have. "
-            "You speak in your own voice only.")
+            "You speak in your own voice only. "
+            "If you cannot do something because a connection is missing "
+            "(Google not connected, no AI key saved), say plainly what "
+            "is missing and point to Settings — never write a "
+            "step-by-step how-to guide for the user to do it manually.")
     return who
 
 
