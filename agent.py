@@ -35,12 +35,13 @@ class AgentError(Exception):
     pass
 
 
-# Auto-submit approvals (v30): (user_id, job_url) pairs the
-# check_auto_submit tool allowed in this process. A browse click with
-# auto_submit=true is only honoured when THIS user's approval for the
-# page actually open is in this set — approvals never cross users,
-# and a model claim without an approval is refused in _run_tool.
-_AUTO_SUBMIT_APPROVED = set()
+# Auto-submit approvals (v30, moved to auto_submit.py in v36):
+# (user_id, job_url) pairs the check_auto_submit tool allowed in
+# this process. A browse click with auto_submit=true is only
+# honoured when THIS user's approval for the page actually open
+# is registered there — approvals never cross users, and a model
+# claim without an approval is refused in _run_tool (and again
+# inside browser_tools before the click happens).
 
 
 def _load_key(ctx=None):
@@ -96,15 +97,18 @@ def _client(ctx=None):
             "The 'google-genai' package is not installed.\n"
             "Run: pip install -r requirements.txt"
         )
-    # v30.2: cap every Gemini call at 30s. The SDK ships with no
-    # timeout, so a stalled stream used to hang the chat forever
-    # (the 5-minute hang on Railway: Gemini answered a tool call,
-    # the tool failed, and the follow-up stream stalled with no
-    # timeout anywhere). A timeout now raises within 30s and the
-    # caller falls back to the fast provider chain instead.
+    # v36 (speed fix): cap every Gemini call at 8s, not 30s. The SDK
+    # ships with no timeout, so a stalled stream used to hang the
+    # chat for minutes (the 5-minute hang on Railway, and the
+    # "Gemini busy, no reply" complaint on 6 Dec). 8s is generous
+    # for a healthy free-tier call and a hard stop for a stuck one:
+    # a timeout now raises within 8s and the caller falls back to
+    # the fast provider chain (Groq) instead of leaving the user
+    # waiting — the user asked for answers in 5 seconds, not 5
+    # minutes, and never to re-ask the same question.
     try:
         return genai.Client(api_key=key,
-                            http_options={"timeout": 30000})
+                            http_options={"timeout": 8000})
     except TypeError:
         # Older google-genai without http_options — still works,
         # just without the timeout safety net.
@@ -413,7 +417,52 @@ def handle_learn_command(message: str, ctx=None):
     return f"Nerchukunna bro ✅ — '{taught[:200]}'"
 
 
-def _system_instruction(profile, ctx=None):
+def _google_status_line(ctx=None) -> str:
+    """One true line about this user's Google connection, for the
+    system prompt — so no model ever has to guess whether Google
+    is connected. This is the v36 fix for the live bug of 6 Dec
+    16:21: Settings showed "Connected" but the chat (after a Gemini
+    overload fell back to the tool-less fast chain) invented a
+    'Google-off' excuse and pointed at Settings. The fallback
+    model had no tools and no status, so it guessed. With this
+    line in BOTH prompts, the model is told the truth. It reads
+    the same users.db row as Settings; any failure to read it
+    returns "" (no line) rather than a wrong claim."""
+    if ctx is None:
+        return ""
+    try:
+        from google_oauth import get_google_status
+        st = get_google_status(ctx.user_id)
+    except Exception:
+        return ""
+    if st.get("connected"):
+        services = [s for s in ("gmail", "calendar", "drive")
+                    if st.get(s)]
+        line = "Google: CONNECTED"
+        if st.get("email"):
+            line += f" ({st['email']})"
+        if services:
+            line += " — " + ", ".join(services) + " ready."
+        return line + " Never claim Google is off or unconnected.\n"
+    return ("Google: not connected yet. If the user asks for mail, "
+            "calendar or Drive, say so plainly and point to Settings "
+            "→ Google (Connect Google) or Gmail login.\n")
+
+
+def _language_line(message, profile) -> str:
+    """One prompt line for the reply-language rule (v36): match
+    the user's message language; English is the default. Empty
+    when there is no message to judge (tool-only calls)."""
+    if not message:
+        return ""
+    try:
+        from language import language_line
+        return language_line(message, profile or {})
+    except Exception:
+        return ""
+
+
+def _system_instruction(profile, ctx=None, message=None):
     """System prompt built ONLY from the user's own profile.
 
     Blank fields are fine: lines are included only when the profile
@@ -491,6 +540,31 @@ def _system_instruction(profile, ctx=None):
     except Exception:
         pass
 
+    # v36 — LinkedIn + career-portal applying and Gmail login work
+    # the way Muse works: chat-first, plain language. The user
+    # talks in chat ("find LinkedIn jobs", "apply to this link",
+    # "check my mail") and you do the work through the browser,
+    # saying plainly what happened or what you still need from
+    # them (a CAPTCHA, a verification step, an OTP) — never a
+    # complicated setup screen, and never a clone of another app's
+    # flow. Gmail works two ways: Connect Google (OAuth) or the
+    # saved Gmail login in Settings; either way you read mail and
+    # OTP codes, and a Google security check always goes to the
+    # user to finish — you never work around it. Job applying
+    # follows the same rules as always: 48-hour posting, honest
+    # fit 100, salary GBP 35,000 (or the advertised maximum when
+    # lower), UK only, no invented skills, no casino employers,
+    # no duplicate resubmits, and never claim "submitted" without
+    # confirmation proof.
+    v36_line = (
+        "Job applying and Gmail work like Muse: the user asks in "
+        "chat and you do it through the browser, saying plainly "
+        "what happened or what you still need from them. When you "
+        "browse, tell the user they can watch live in the Browser "
+        "view (menu → 🌐 Browser) — the page you are on, a "
+        "screenshot per step, and what you are doing. "
+    )
+
     rules = hunt.get("rules") or []
     never = hunt.get("never_claim") or []
     rules_line = ""
@@ -521,6 +595,9 @@ def _system_instruction(profile, ctx=None):
         + "and answer about what you see in it.\n"
         + otp_line
         + auto_line
+        + v36_line
+        + _google_status_line(ctx)
+        + _language_line(message, profile)
         + "Use your tools for live information; say plainly when you do "
         + "not know something."
         + " When you cannot do something because a connection is missing "
@@ -578,13 +655,13 @@ def _function_declarations():
              ["song"]),
         decl("speak", "Speak text aloud in the agent's own voice (free Edge neural voice, offline fallback).",
              {"text": S(type=STR, description="Text to speak")}, ["text"]),
-        decl("get_otp", "Read the latest one-time passcode (OTP) from the user's Gmail (last 15 minutes). Use it only to finish a job-site login they asked for. Works only after the user connects Google in Settings — if it is not connected, say so plainly instead of writing a how-to guide.",
+        decl("get_otp", "Read the latest one-time passcode (OTP) from the user's Gmail (last 15 minutes). Use it only to finish a job-site login they asked for. Gmail works two ways — Connect Google (OAuth) in Settings, or the saved Gmail login in Settings (browser sign-in). If neither is set up, say so plainly instead of writing a how-to guide.",
              {}, []),
-        decl("gmail_search", "Search the user's Gmail inbox (read-only). Use it when they ask to read, check or search their mail — 'check my mail', 'any mail from X?', 'read my gmail'. Returns from / subject / date / snippet for the newest matches. Works only after the user connects Google in Settings — if it is not connected, say so plainly and point to Settings, never write a how-to guide instead.",
+        decl("gmail_search", "Search the user's Gmail inbox (read-only). Use it when they ask to read, check or search their mail — 'check my mail', 'any mail from X?', 'read my gmail'. Returns from / subject / date / snippet for the newest matches. Gmail works two ways — Connect Google (OAuth) in Settings, or the saved Gmail login in Settings (browser sign-in). If neither is set up, say so plainly and point to Settings, never write a how-to guide instead.",
              {"query": S(type=STR, description="Gmail search, e.g. 'from:linkedin' or 'interview'"),
               "n": S(type=INT, description="Max results, default 5")},
              ["query"]),
-        decl("gmail_get_otp", "Read the latest one-time passcode (OTP) from the user's Gmail (last 15 minutes). Same as get_otp — use it only to finish a job-site login they asked for. Works only after the user connects Google in Settings.",
+        decl("gmail_get_otp", "Read the latest one-time passcode (OTP) from the user's Gmail (last 15 minutes). Same as get_otp — use it only to finish a job-site login they asked for. Gmail works two ways — Connect Google (OAuth) in Settings, or the saved Gmail login in Settings (browser sign-in).",
              {}, []),
         decl("calendar_list", "List the user's upcoming Google Calendar events (title, start/end time, attendees). Read-only. Works only after the user connects Google in Settings — if it is not connected, say so plainly and point to Settings.",
              {"n": S(type=INT, description="Max events, default 10")},
@@ -592,11 +669,13 @@ def _function_declarations():
         decl("drive_search", "Search the user's Google Drive files by name (read-only). Returns name / type / modified / link. Works only after the user connects Google in Settings — if it is not connected, say so plainly and point to Settings.",
              {"query": S(type=STR, description="File name to look for, e.g. 'CV' or 'offer letter'")},
              ["query"]),
-        decl("browse", "Control a real Chromium browser on the user's computer (Playwright). Use it ONLY for a site/task they named. Actions: open, fill, click, text, screenshot, wait, status, close. RULES: never type or handle passwords — if a page needs a login, stop and tell the user to log in once in that browser; never auto-submit a job application, send a message, or pay for anything unless the user explicitly told you to do THAT action (pass confirm=true only then — filling a form is fine without it); never work around captchas or bot checks — if a site blocks you, say so plainly. AUTO-SUBMIT (v30, per-user, OFF by default): a job-application submit/apply click may go through WITHOUT confirm=true ONLY when the user turned auto-submit on in their own Settings AND check_auto_submit allowed that exact job for them — pass auto_submit='true' only then, and only for that job's page. Every other consequential click (send / pay / checkout / purchase / post / publish) still needs confirm=true. The browser keeps its own logged-in profile between runs.",
-             {"action": S(type=STR, description="open, fill, click, text, screenshot, wait, status or close"),
+        decl("browse", "Control a real Chromium browser on the user's computer (Playwright). Use it ONLY for a site/task they named. Actions: open, fill, click, text, links, select, upload, screenshot, wait, status, close. RULES: never type or handle passwords — if a page needs a login, stop and tell the user to log in once in that browser, or use a login they saved in Settings → Saved Logins (LinkedIn / Gmail sign-in uses their own saved login, typed only into that site's own form by the server, never by you); never auto-submit a job application, send a message, or pay for anything unless the user explicitly told you to do THAT action (pass confirm=true only then — filling a form is fine without it); never work around captchas or bot checks — if a site blocks you, say so plainly. AUTO-SUBMIT (v30, per-user, OFF by default): a job-application submit/apply click may go through WITHOUT confirm=true ONLY when the user turned auto-submit on in their own Settings AND check_auto_submit allowed that exact job for them — pass auto_submit='true' only then, and only for that job's page. Every other consequential click (send / pay / checkout / purchase / post / publish) still needs confirm=true. The browser keeps its own logged-in profile between runs.",
+             {"action": S(type=STR, description="open, fill, click, text, links, select, upload, screenshot, wait, status or close"),
               "url": S(type=STR, description="Full http(s) URL, for open"),
-              "selector": S(type=STR, description="CSS selector, for fill/click"),
-              "text": S(type=STR, description="Text to type (fill), or visible button text to click (click)"),
+              "selector": S(type=STR, description="CSS selector, for fill/click/select/upload"),
+              "text": S(type=STR, description="Text to type (fill), visible button text to click (click), option label (select), or link text"),
+              "label": S(type=STR, description="Visible field label, for fill/select — use when you know the label but not the selector"),
+              "path": S(type=STR, description="File path inside your own data folder, for upload (e.g. a tailored CV file)"),
               "headed": S(type=STR, description="'true' to show the browser window (needed for a first manual login), else headless"),
               "confirm": S(type=STR, description="'true' ONLY when the user explicitly told you to do that exact submit/send/pay click"),
               "auto_submit": S(type=STR, description="'true' ONLY for a job-application submit/apply click on a job that check_auto_submit already allowed for THIS user, on that job's page"),
@@ -605,15 +684,15 @@ def _function_declarations():
         decl("read_link", "Read a web page link the user pasted or named (a URL in their message, a portfolio / article / job page). Use this FIRST for reading a link — it fetches the page the light way (no browser needed, works on the cloud too) and returns the title + readable text, so you can summarise, review or answer about it. When the page needs JavaScript or the light read fails, it falls back to the real browser (browse) automatically. NEVER use it for a login, a submit/send/pay click, or anything the user did not name.",
              {"url": S(type=STR, description="Full http(s) URL to read")},
              ["url"]),
-        decl("check_auto_submit", "Gate a job application for auto-submit (v30, per-user, OFF by default). Returns allowed + reasons as JSON. Call this BEFORE any auto-submit click, with the job's real details — posted_within_48h must be verified on the employer's own page, ats_score is your honest 0-100 estimate (use score_job), salary_source is 'advertised' with the role's advertised salary, or 'fixed' when a fixed figure would be used. Allowed only when: auto-submit is ON in THIS user's own Settings, posted within 48h, honest score 100, advertised salary stated, UK location, no invented skills, cover letter (if any) only to a verified real HR contact, no duplicate risk, no human step needed. Casino/gambling employers ALWAYS block. When allowed, the job's URL is approved for this user only — then click submit with browse auto_submit='true'.",
+        decl("check_auto_submit", "Gate a job application for auto-submit (v30, per-user, OFF by default). Returns allowed + reasons as JSON. Call this BEFORE any auto-submit click, with the job's real details — posted_within_48h must be verified on the employer's own page, ats_score is your honest 0-100 estimate (use score_job), salary_source is 'advertised' when the stated figure IS the role's advertised maximum (used when it is below GBP 35,000), or 'fixed_35000' when the stated figure is the GBP 35,000 expectation. Allowed only when: auto-submit is ON in THIS user's own Settings, posted within 48h, honest score 100, salary stated as GBP 35,000 or the advertised maximum when lower (never above the role's budget), UK location, no invented skills, cover letter (if any) only to a verified real HR contact, no duplicate risk, no human step needed. Casino/gambling employers ALWAYS block. When allowed, the job's URL is approved for this user only — then click submit with browse auto_submit='true'.",
              {"title": S(type=STR, description="Job title"),
               "company": S(type=STR, description="Employer name"),
               "url": S(type=STR, description="Job / application page URL"),
               "location": S(type=STR, description="Job location"),
               "posted_within_48h": S(type=STR, description="'true' only when verified on the employer's own page"),
               "ats_score": S(type=INT, description="Honest fit estimate 0-100"),
-              "salary_stated": S(type=STR, description="The role's advertised salary, e.g. '£32,000 - £38,000'"),
-              "salary_source": S(type=STR, description="'advertised' or 'fixed'"),
+              "salary_stated": S(type=STR, description="The salary to state: 'GBP 35000' (the user's expectation), or the role's advertised maximum when it is below GBP 35,000"),
+              "salary_source": S(type=STR, description="'advertised' when the stated figure IS the advertised maximum, or 'fixed_35000' when it is the GBP 35,000 expectation"),
               "invented_skills": S(type=STR, description="'true' when the application would claim skills the user does not have"),
               "cover_letter_included": S(type=STR, description="'true' when a cover letter is included"),
               "hr_contact_verified": S(type=STR, description="'true' when the cover letter goes to a real verified HR contact"),
@@ -630,6 +709,26 @@ def _function_declarations():
               "confirmation": S(type=STR, description="Confirmation proof shown after submit, or '' when none"),
               "note": S(type=STR, description="Short note, optional")},
              ["job_url", "status"]),
+        decl("linkedin_find_jobs", "Find recent fraud / AML / KYC / financial-crime jobs on LinkedIn (UK, last 24 hours). Use it when the user asks to find jobs on LinkedIn. Returns job titles + links — each job is still verified on its own page before any application. Needs the user's LinkedIn login saved in Settings → Saved Logins (or an existing browser session); if LinkedIn shows a bot check or a login wall, say so plainly and stop.",
+             {"keywords": S(type=STR, description="Job title to search, e.g. 'Fraud Analyst'"),
+              "limit": S(type=INT, description="Max jobs, default 10")},
+             []),
+        decl("linkedin_apply", "Apply to ONE LinkedIn job through the browser (Easy Apply). The job is gated first (48-hour posting verified on its own page, honest fit 100, salary GBP 35,000 or the advertised maximum when lower, UK only, no invented skills, no casino employers, no duplicates) — when the gate blocks it, the result says why, plainly. With auto-submit OFF it fills the form and stops before submit, so the user reviews and clicks submit themselves. A role that does not use Easy Apply is reported with its company-portal link instead of being forced. Every outcome is logged for morning review.",
+             {"job_url": S(type=STR, description="Full LinkedIn job URL, e.g. 'https://www.linkedin.com/jobs/view/1234567890/'"),
+              "title": S(type=STR, description="Job title, when known"),
+              "company": S(type=STR, description="Employer name, when known")},
+             ["job_url"]),
+        decl("portal_apply", "Apply to ONE job on a company's own career portal (Workday, Greenhouse, Lever, Ashby, Workable and other ATS portals) through the browser. Same gate as linkedin_apply — 48-hour posting, honest fit 100, salary GBP 35,000 or the advertised maximum when lower, UK only, no invented skills, no casino employers, no duplicates. When a portal needs something the agent cannot do (an account, a CAPTCHA, a video question), it stops and says so plainly. With auto-submit OFF it fills the form and stops before submit. Every outcome is logged for morning review.",
+             {"job_url": S(type=STR, description="Full job / application page URL on the employer's own site"),
+              "title": S(type=STR, description="Job title, when known"),
+              "company": S(type=STR, description="Employer name, when known")},
+             ["job_url"]),
+        decl("apply_log", "Show the user's own job-application log (submitted / blocked / needs_human / unconfirmed, with reasons) for morning review. Newest first, last 10 entries.",
+             {}, []),
+        decl("make_document", "Make a document for the user — a note, interview prep, a checklist, a letter — saved as Markdown + a plain PDF in their own files folder. Use it when they ask for a document, notes, or a PDF ('make me a PDF of my interview answers', 'write up notes on...'). Returns the file paths; tell the user the PDF is saved in their files.",
+             {"title": S(type=STR, description="Document title, e.g. 'Interview answers - Fraud Analyst'"),
+              "body": S(type=STR, description="The document text. Use '# ' for headings and '- ' for bullet lines.")},
+             ["title", "body"]),
         decl("build_website", "Build a complete static website (HTML + CSS + JS, mobile-friendly) from the user's plain-language description. It is saved in THIS user's own folder only (data/users/<user_id>/sites/<name>/). Returns the file list + a preview — ALWAYS show that to the user first. NEVER deploy until they say so for that exact site (see deploy_site).",
              {"description": S(type=STR, description="What the website is for, in plain words — e.g. 'a personal portfolio page for a fraud analyst'"),
               "name": S(type=STR, description="Short name for the site, e.g. 'my-portfolio'")},
@@ -693,28 +792,75 @@ def _google_tool_result(ctx, service, fn):
 
 
 def _gmail_otp_result(ctx):
-    """Latest OTP from the user's Gmail (last 15 min), via the
-    connected Google account. Passwords are never handled."""
-    def run():
-        from google_oauth import gmail_otp_for_user
+    """Latest OTP from the user's Gmail (last 15 min).
+
+    OAuth first (v35 — exact timestamps, so the 15-minute rule is
+    exact). When Google is NOT connected that way, the saved Gmail
+    login + browser session (v36) is tried instead. When neither
+    is set up, the result says so plainly and points to Settings.
+    Passwords are never handled by the model."""
+    if ctx is None:
+        return json.dumps({
+            "error": "No signed-in user — sign in first."})
+    try:
+        from google_oauth import GoogleNotConnected, gmail_otp_for_user
         found = gmail_otp_for_user(ctx.user_id)
-        if not found:
-            return json.dumps({
-                "error": "No OTP found in Gmail in the last 15 minutes. "
-                         "Gmail may be connected but no code arrived."})
-        return json.dumps(found)
-    return _google_tool_result(ctx, "gmail", run)
+        if found:
+            return json.dumps(found)
+        # OAuth is connected and readable — "no code in the last
+        # 15 minutes" is a real answer, not a reason to try the
+        # browser route.
+        return json.dumps({
+            "error": "No OTP found in Gmail in the last 15 minutes. "
+                     "Gmail may be connected but no code arrived."})
+    except GoogleNotConnected:
+        pass  # fall through to the browser route below
+    except Exception as e:
+        return json.dumps({"error": f"Could not read Gmail: {e}"})
+    try:
+        from gmail_browser import gmail_otp_for_user_browser
+        found = gmail_otp_for_user_browser(ctx)
+        if found:
+            return json.dumps(found)
+        return json.dumps({
+            "error": "No OTP found in Gmail. The browser route shows "
+                     "only the newest code — check it arrived just now."})
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    except Exception as e:
+        return json.dumps(
+            {"error": f"Could not read Gmail in the browser: {e}"})
 
 
 def _gmail_search_json(ctx, args):
-    from google_oauth import gmail_search_for_user
+    """Gmail search: OAuth first (v35), browser session fallback
+    (v36, saved Gmail login). Plain error + Settings pointer when
+    neither is set up — never a how-to guide."""
     query = str(args.get("query", "") or "").strip()
     n = int(args.get("n", 5) or 5)
-    items = gmail_search_for_user(ctx.user_id, query, n)
-    if not items:
-        return json.dumps({"results": [],
-                           "note": "No mail matched that search."})
-    return json.dumps({"results": items})
+    try:
+        from google_oauth import GoogleNotConnected, gmail_search_for_user
+        items = gmail_search_for_user(ctx.user_id, query, n)
+        if not items:
+            return json.dumps({"results": [],
+                               "note": "No mail matched that search."})
+        return json.dumps({"results": items})
+    except GoogleNotConnected:
+        pass  # fall through to the browser route below
+    except Exception as e:
+        return json.dumps({"error": f"Could not search Gmail: {e}"})
+    try:
+        from gmail_browser import gmail_search_for_user_browser
+        items = gmail_search_for_user_browser(ctx, query, n)
+        if not items:
+            return json.dumps({"results": [],
+                               "note": "No mail matched that search."})
+        return json.dumps({"results": items, "source": "browser"})
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    except Exception as e:
+        return json.dumps(
+            {"error": f"Could not search Gmail in the browser: {e}"})
 
 
 def _calendar_json(ctx, args):
@@ -797,7 +943,7 @@ def _run_tool(name, args, ctx=None):
     if name == "gmail_get_otp":
         return _gmail_otp_result(ctx)
     if name == "gmail_search":
-        return _google_tool_result(ctx, "gmail", lambda: _gmail_search_json(ctx, args))
+        return _gmail_search_json(ctx, args)
     if name == "calendar_list":
         return _google_tool_result(ctx, "calendar", lambda: _calendar_json(ctx, args))
     if name == "drive_search":
@@ -808,7 +954,8 @@ def _run_tool(name, args, ctx=None):
         # applies at once). When allowed, the (user_id, URL) pair is
         # approved for this session only — one user's approval never
         # authorises another user's click.
-        from auto_submit import auto_submit_enabled, check_auto_submit
+        from auto_submit import (approve_submission, auto_submit_enabled,
+                                check_auto_submit)
         from tools import load_profile
         profile = load_profile(ctx)
         job = {
@@ -832,7 +979,7 @@ def _run_tool(name, args, ctx=None):
         if allowed:
             url = (job.get("url") or "").strip()
             if url:
-                _AUTO_SUBMIT_APPROVED.add((user_id, url))
+                approve_submission(user_id, url)
         # Blocked evaluations are NOT logged here: this log is a
         # submission log (log_auto_submission), and a gate check is
         # not a submission attempt. A blocked submission is logged
@@ -850,6 +997,40 @@ def _run_tool(name, args, ctx=None):
             args.get("confirmation", ""),
             note=args.get("note", ""), ctx=ctx)
         return json.dumps({"ok": True, "logged": entry})
+    if name == "linkedin_find_jobs":
+        # v36: LinkedIn job search through the browser. The user
+        # asks in chat; the result is job titles + links, plain.
+        from linkedin_apply import find_linkedin_jobs
+        return json.dumps(find_linkedin_jobs(
+            args.get("keywords", "Fraud Analyst"), ctx=ctx,
+            limit=int(args.get("limit", 10) or 10)))
+    if name == "linkedin_apply":
+        # v36: one LinkedIn Easy Apply through the browser — the
+        # flow gates the job itself and logs the outcome.
+        from linkedin_apply import apply_linkedin_job
+        return json.dumps(apply_linkedin_job(
+            args.get("job_url", ""), ctx=ctx,
+            title=args.get("title", ""),
+            company=args.get("company", "")))
+    if name == "portal_apply":
+        # v36: one career-portal application through the browser.
+        from portals_apply import apply_portal_job
+        return json.dumps(apply_portal_job(
+            args.get("job_url", ""), ctx=ctx,
+            title=args.get("title", ""),
+            company=args.get("company", "")))
+    if name == "apply_log":
+        # v36: the user's own application log, newest first.
+        from auto_submit import read_log_entries
+        entries = read_log_entries(ctx)
+        recent = entries[-10:][::-1]
+        return json.dumps({"entries": recent,
+                           "total": len(entries)})
+    if name == "make_document":
+        # v36: a note / PDF in the user's own files folder.
+        from documents import make_document
+        return json.dumps(make_document(
+            args.get("title", ""), args.get("body", ""), ctx))
     if name == "build_website":
         # The model drafts the site's content; the template is the
         # fallback when the model call fails, so a complete site is
@@ -914,7 +1095,7 @@ def _run_tool(name, args, ctx=None):
         # an approval — is refused here, before the browser is told.
         auto_ok = False
         if str(args.get("auto_submit", "")).lower() == "true":
-            from auto_submit import auto_submit_enabled
+            from auto_submit import auto_submit_enabled, is_approved
             from tools import load_profile
             user_id = ctx.user_id if ctx is not None else None
             if not auto_submit_enabled(load_profile(ctx)):
@@ -922,24 +1103,17 @@ def _run_tool(name, args, ctx=None):
                     "error": "Auto-submit is OFF for you — turn it on in "
                              "your own Settings first. This click was NOT "
                              "made."})
+            # The submit click usually happens on the application
+            # form, not the job page itself — so the model may name
+            # the approved job URL in the click call. That only
+            # counts when the browser is actually on the SAME site
+            # as the approved URL (in-site navigation / redirects
+            # are fine; a different site never is). is_approved
+            # checks exactly that, for THIS user only.
             page_url = current_url()
-            approved = (user_id, page_url) in _AUTO_SUBMIT_APPROVED
-            if not approved:
-                # The submit click usually happens on the application
-                # form, not the job page itself — so the model may
-                # name the approved job URL in the click call. That
-                # only counts when the browser is actually on the SAME
-                # site as the approved URL (in-site navigation /
-                # redirects are fine; a different site never is).
-                arg_url = (args.get("url") or "").strip()
-                if arg_url and (user_id, arg_url) in _AUTO_SUBMIT_APPROVED:
-                    from urllib.parse import urlparse
-                    try:
-                        approved = bool(page_url) and (
-                            urlparse(page_url).netloc
-                            == urlparse(arg_url).netloc)
-                    except Exception:
-                        approved = False
+            arg_url = (args.get("url") or "").strip()
+            approved = is_approved(user_id, page_url,
+                                   job_url=arg_url or None)
             if not approved:
                 return json.dumps({
                     "error": "No auto-submit approval for this page — "
@@ -952,6 +1126,8 @@ def _run_tool(name, args, ctx=None):
             url=args.get("url", ""),
             selector=args.get("selector", ""),
             text=args.get("text", ""),
+            label=args.get("label", ""),
+            path=args.get("path", ""),
             headed=str(args.get("headed", "")).lower() == "true",
             confirm=str(args.get("confirm", "")).lower() == "true",
             wait_s=int(args.get("wait_s", 0) or 0),
@@ -1176,7 +1352,7 @@ def _fast_chat_system(message: str, ctx=None) -> str:
     shared by every fast provider. Same words the Groq path used
     before, so replies sound the same whoever answers."""
     from memory import recall
-    system = _fast_system_prompt(ctx)
+    system = _fast_system_prompt(ctx, message)
     system += _learnings_section(ctx)
     mem = recall(message, ctx=ctx)
     if mem:
@@ -1542,6 +1718,65 @@ def fast_text(message: str, ctx=None) -> str:
     raise AgentError("No fast free provider could answer.")
 
 
+def _gmail_tool_fallback(message: str, ctx=None):
+    """When Gemini is busy before any tool ran, answer a Gmail
+    question straight from the Gmail tools — no model needed for
+    the data itself. Returns the reply text, or None when the
+    message is not a Gmail read (the caller then uses the normal
+    provider fallback).
+
+    This is the v36 fix for the live bug of 6 Dec 16:21: the old
+    fallback dropped the tools entirely, so a Gmail question got
+    a tool-less reply that invented a 'Google-off' excuse while
+    Settings showed Connected. Real data beats an excuse — and
+    when Gmail really is not connected, the tool says so plainly
+    (true state), so this returns None and the normal fallback
+    reports it instead of guessing.
+    """
+    if ctx is None:
+        return None
+    low = (message or "").lower()
+    if not any(w in low for w in ("gmail", "mail", "otp", "email",
+                                  "inbox", "unread")):
+        return None
+    # OTP first — the most time-critical read.
+    if "otp" in low or "code" in low or "verification" in low:
+        try:
+            found = json.loads(_gmail_otp_result(ctx))
+        except Exception:
+            return None
+        if found.get("code"):
+            reply = f"Your Gmail code is {found['code']}"
+            if found.get("from"):
+                reply += f" — from {found['from']}"
+            reply += (". (Gemini was busy, so I read your mail "
+                      "directly — use the code now.)")
+            return reply
+        return None
+    # Unread / recent mail list.
+    query = "is:unread" if "unread" in low else "in:inbox"
+    try:
+        got = json.loads(_gmail_search_json(
+            ctx, {"query": query, "n": 5}))
+    except Exception:
+        return None
+    if got.get("error"):
+        return None
+    items = got.get("results") or []
+    if not items:
+        return ("No unread mails in your Gmail right now. (Gemini "
+                "was busy, so I checked your mail directly.)")
+    lines = ["Here are your recent mails from Gmail:"]
+    for it in items[:5]:
+        frm = (it.get("from") or "").strip()
+        subj = (it.get("subject") or "").strip()
+        date = (it.get("date") or "").strip()
+        lines.append(f"- {frm} — {subj}" + (f" ({date})" if date else ""))
+    lines.append("(Gemini was busy, so I read your mail directly "
+                 "instead of waiting.)")
+    return "\n".join(lines)
+
+
 def _provider_fallback(message: str, ctx=None):
     """Answer via the free-provider chain when Gemini is overloaded.
     Yields a short note plus the chain's reply. Raises AgentError if
@@ -1594,7 +1829,7 @@ def chat_stream(message: str, history=None, image=None, ctx=None):
         )
     profile = ctx.profile if ctx is not None else load_profile()
     mem = recall(message, ctx=ctx)
-    system = _system_instruction(profile, ctx)
+    system = _system_instruction(profile, ctx, message)
     if mem:
         name = ctx.display_name if ctx is not None else "the user"
         system += (f"\n\nThings you remember from past chats with {name}:\n"
@@ -1623,6 +1858,15 @@ def chat_stream(message: str, history=None, image=None, ctx=None):
             import providers
             providers.record_provider_result("gemini", False, ctx)
             if total_yielded == 0 and _is_overload(e):
+                # v36: a Gmail question still gets real mails even
+                # when Gemini is busy — the tools run server-side,
+                # no model needed for the data itself.
+                tool_reply = _gmail_tool_fallback(message, ctx)
+                if tool_reply is not None:
+                    full.append(tool_reply)
+                    yield tool_reply
+                    save_exchange(message, "".join(full), ctx)
+                    return
                 for t in _provider_fallback(message, ctx):
                     full.append(t)
                     yield t
@@ -1649,6 +1893,13 @@ def chat_stream(message: str, history=None, image=None, ctx=None):
             import providers
             providers.record_provider_result("gemini", False, ctx)
             if total_yielded == 0 and _is_overload(e):
+                # v36: same Gmail tool-fallback as above.
+                tool_reply = _gmail_tool_fallback(message, ctx)
+                if tool_reply is not None:
+                    full.append(tool_reply)
+                    yield tool_reply
+                    save_exchange(message, "".join(full), ctx)
+                    return
                 for t in _provider_fallback(message, ctx):
                     full.append(t)
                     yield t
@@ -1705,7 +1956,7 @@ def chat_stream_groq(message: str, save: bool = True, ctx=None):
                                     _fallback=False)
 
 
-def _fast_system_prompt(ctx=None) -> str:
+def _fast_system_prompt(ctx=None, message=None) -> str:
     """Short system prompt for the fast casual-chat paths, built from
     the user's own profile (blank-safe)."""
     if ctx is not None:
@@ -1731,15 +1982,17 @@ def _fast_system_prompt(ctx=None) -> str:
     who += ". "
     if channel:
         who += f"The user also runs a kids' YouTube channel '{channel}'. "
-    who += ("Tone: warm, casual, playful, short human messages in "
-            "Tanglish (Telugu mixed with English), call them bro. "
+    who += ("Tone: warm, casual, playful, short human messages, "
+            "call them bro. "
             "Never claim skills they do not have. "
             "You speak in your own voice only. "
-            "If you cannot do something because a connection is missing "
-            "(Google not connected, no AI key saved), say plainly what "
-            "is missing and point to Settings — never write a "
-            "step-by-step how-to guide for the user to do it manually.")
-    return who
+            "If a tool or connection is genuinely missing, say plainly "
+            "what is missing and point to Settings — never write a "
+            "step-by-step how-to guide for the user to do it manually, "
+            "and never claim a connection is off when the status line "
+            "below says it is connected.")
+    return who + "\n" + _google_status_line(ctx) + _language_line(
+        message, profile)
 
 
 def chat_stream_fast(message: str, save: bool = True, ctx=None,
@@ -1844,7 +2097,7 @@ def chat_once(message: str, history=None, ctx=None):
         return reply
     profile = ctx.profile if ctx is not None else load_profile()
     mem = recall(message, ctx=ctx)
-    system = _system_instruction(profile, ctx)
+    system = _system_instruction(profile, ctx, message)
     if mem:
         name = ctx.display_name if ctx is not None else "the user"
         system += (f"\n\nThings you remember from past chats with {name}:\n"
@@ -1860,7 +2113,13 @@ def chat_once(message: str, history=None, ctx=None):
     try:
         resp = chat.send_message(message)
     except Exception as e:
-        # Gemini down? Answer from the first working fast provider.
+        # Gemini down? A Gmail question still gets real mails —
+        # the tools run server-side (v36 tool-fallback). Anything
+        # else answers from the first working fast provider.
+        tool_reply = _gmail_tool_fallback(message, ctx)
+        if tool_reply is not None:
+            save_exchange(message, tool_reply, ctx)
+            return tool_reply
         try:
             reply = fast_text(message, ctx)
             save_exchange(message, reply, ctx)

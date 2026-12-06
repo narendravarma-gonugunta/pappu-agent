@@ -7,17 +7,21 @@ HONEST LIMIT — read this before using:
 - It can also SUBMIT an application by itself — but ONLY through the
   auto-submit gate (auto_submit.py, v30): the user must have turned
   auto-submit ON in their own Settings, and the job must pass every
-  gate condition (posted within 48h, honest score 100, advertised
-  salary, UK-only, no invented skills, no duplicate risk, no human
-  step needed). Casino roles always need the user's own decision.
+  gate condition (posted within 48h, honest score 100, salary
+  GBP 35,000 (or the advertised maximum when lower), UK-only, no
+  invented skills, no duplicate risk, no human step needed).
+  Casino roles always need the user's own decision.
 - Real application forms may still need his login, an OTP, or a
   browser session with his sign-in — the agent has no passwords and
   never asks for OTPs. Where a form needs one of those, the agent says
   so; everywhere else it tells him plainly: "you need to click submit
   yourself — here is everything ready to paste."
 - It never claims a submission happened without confirmation evidence.
-- Salary is ALWAYS the role's advertised salary (range top when a
-  range is given) — never a fixed expectation figure.
+- Salary (v36, decided 6 Dec 2026 ~15:50): the expectation is GBP
+  35,000 — state GBP 35,000 on applications. Guard: when a role's
+  advertised maximum is below GBP 35,000, state the advertised
+  maximum instead, never above the role's budget (the Allica Bank /
+  Moneybox lesson — a fixed figure above budget cost roles).
 """
 
 from tools import job_search, load_profile, score_job
@@ -63,10 +67,9 @@ def _cv_summary(profile: dict) -> str:
 def _screening_answers(profile: dict, salary_stated: str = "") -> dict:
     """Screening answers from the user's own profile only.
     Blank fields stay blank — never filled with another person's data.
-    salary_stated: the role's ADVERTISED salary (range top when a
-    range is given, the single figure otherwise). Never a fixed
-    expectation figure — the advertised figure is what the employer
-    budgeted for the role."""
+    salary_stated: the salary to state — GBP 35,000 (the user's
+    expectation), or the role's advertised maximum when it is
+    below GBP 35,000. Never a figure above the role's budget."""
     hunt = (profile or {}).get("job_hunt") or {}
     salary = (salary_stated or "").strip()
     if not salary:
@@ -129,10 +132,10 @@ def prepare_application(job_title: str, company: str, job_description: str,
 
     hr_contact: only pass a REAL HR contact found in the user's email
     or the application confirmation. Never guess an HR address.
-    salary_stated: the role's ADVERTISED salary — the top of the
-    advertised range when a range is given, the single figure
-    otherwise. Defaults to "As advertised for the role" when not
-    given. Never pass a fixed salary-expectation figure here.
+    salary_stated: the salary to state — GBP 35,000 (the user's
+    expectation), or the role's advertised maximum when it is below
+    GBP 35,000. Defaults to "As advertised for the role" when not
+    given. Never pass a figure above the role's budget.
     ctx: the calling user's context (optional) — only used to count
     this preparation in their activity log (counts only, no details).
     """

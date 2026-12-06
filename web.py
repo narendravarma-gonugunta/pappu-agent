@@ -62,7 +62,8 @@ from tools import app_dir, list_todos
 # casual chat. Casual chat takes the fast no-tools stream.
 _TASK_WORDS = ("job", "jobs", "todo", "to-do", "reply", "draft",
                "youtube", "video", "search", "remember", "apply",
-               "find", "plan", "gmail", "email", "call", "cv")
+               "find", "plan", "gmail", "email", "call", "cv",
+               "mails", "unread", "otp")
 # Word-boundary match only: "call" must not match "recall",
 # "plan" must not match "planet", etc. Otherwise casual chat
 # accidentally takes the slow tool path instead of fast Groq.
@@ -294,40 +295,6 @@ def _google_error_page(message):
             f"<h2>🐼 Google connection</h2><p>{safe}</p>"
             "<p><a href='/'>← Back to Pappu</a></p>"
             "</body></html>")
-
-
-def _edge_tts_mp3(text, voice="en-IN-NeerjaNeural"):
-    """Speech as mp3 bytes, using free Edge TTS (no key).
-
-    `voice` comes from the signed-in user's profile (calls.voice_edge)
-    when set, else the default Neerja voice. Raises on failure. The
-    proxy (if the environment sets one) is passed through, because
-    edge-tts does not read the proxy env vars on its own. Imported
-    here, not at the top, so the server still starts if edge-tts is
-    not installed — only /api/speak fails then.
-    """
-    import asyncio
-    import edge_tts
-
-    proxy = (os.environ.get("HTTPS_PROXY")
-             or os.environ.get("https_proxy") or None)
-
-    async def _gen():
-        buf = io.BytesIO()
-        async for chunk in edge_tts.Communicate(
-                text, voice, proxy=proxy).stream():
-            if chunk["type"] == "audio":
-                buf.write(chunk["data"])
-        return buf.getvalue()
-
-    try:
-        return asyncio.run(_gen())
-    except RuntimeError:
-        # A loop is already running in this thread — run it in a
-        # fresh thread instead.
-        import concurrent.futures
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
-            return ex.submit(asyncio.run, _gen()).result()
 
 
 # Password wallet: in-memory session tokens (PIN unlock), scoped per
@@ -582,6 +549,7 @@ svg{display:block}
 <div class="mi" onclick="openScreen('connect')"><span>🔗</span>Connections</div>
 <div class="mi" onclick="openScreen('cloud')"><span>☁️</span>Cloud Backup</div>
 <div class="mi" onclick="openScreen('monitor')"><span>👀</span>Monitor</div>
+<div class="mi" onclick="openScreen('browser')"><span>🌐</span>Browser</div>
 <div class="mi" onclick="openScreen('admin')"><span>👑</span>Admin (owner only)</div>
 <div class="mi" onclick="openScreen('settings')"><span>⚙️</span>Settings</div>
 <div class="mi" onclick="signOut()"><span>🚪</span>Sign out</div>
@@ -611,6 +579,7 @@ svg{display:block}
 <div class="screen" id="scr-connect"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">🔗 Connections</div><div style="width:60px"></div></header><div class="body"><select class="inp" id="connPlatform"><option>Instagram</option><option>Facebook</option><option>WhatsApp</option><option>LinkedIn</option><option>YouTube</option><option>Telegram</option><option>X</option></select><input class="inp" id="connUser" placeholder="Username"><input class="inp" id="connUrl" placeholder="Profile link (https://...)"><button class="go" onclick="addConn()">Connect account</button><div class="note">Accounts ikkada save avuthayi. Real login/connect official apps lo ne — agent login cheyyaledu, passwords adagadu.</div><div id="connBody" style="margin-top:12px"></div></div></div>
 <div class="screen" id="scr-cloud"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">☁️ Cloud Backup</div><div style="width:60px"></div></header><div class="body"><p class="note">Nee agent data (memory, ideas, goals, logins, connections) laptop lo matrame untundi. Backup download chesi Google Drive / OneDrive lo save chesko — appudu data safe ga untundi.</p><button class="go" onclick="downloadBackup()">⬇ Download backup (.zip)</button><p class="note"><b>Auto-sync:</b> pappu-agent folder ni OneDrive lo move cheste, anni files automatic ga cloud lo sync avuthayi.</p><div id="cloudBody"></div></div></div>
 <div class="screen" id="scr-monitor"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">👀 Monitor</div><div style="width:60px"></div></header><div class="body"><button class="go" id="pauseBtn" onclick="togglePause()">⏸ Pause agent</button><p class="note">Agent chese prathi pani ikkada live ga kanapaduthundi. Thappu unte chat lo correct cheyyi — agent nee correction follow avuthundi. Pause chesthe agent kottha pani cheyyadu, nee message kosam wait chesthundi.</p><div id="monitorBody"></div></div></div>
+<div class="screen" id="scr-browser"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">🌐 Browser</div><div style="width:60px"></div></header><div class="body"><p class="note">This is Pappu's browser, live — the same page it is looking at right now. You watch; Pappu drives. It shows a live screenshot (one per step), not a browser you can click in yourself.</p><p class="note" id="browserStatus">Pappu is not browsing right now.</p><p class="note" id="browserUrl" style="word-break:break-all"></p><img id="browserShot" alt="" style="width:100%;border:1px solid #1e293b;border-radius:12px;display:none"><div id="browserSteps" style="margin-top:12px"></div></div></div>
 <div class="screen" id="scr-admin"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">👑 Admin — owner only</div><div style="width:60px"></div></header><div class="body"><p class="note">Owner only — set PAPPU_OWNER_EMAIL on the server to the owner's account email to enable this view. It shows, per user: which AI providers they connected, whether each key is working or failing, the masked last 4 digits, usage/error counts, and activity (signup, last active, chats, jobs, replies, websites, video plans, auto-submits). <b>Keys are never shown here — not even to the owner — and no message contents or private data ever appear.</b> This view is read-only: it never tests a key, never spends quota, and cannot use anyone's keys.</p><div id="adminBody"></div></div></div>
 <div class="screen" id="scr-settings"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">⚙️ Settings</div><div style="width:60px"></div></header><div class="body">
 <h3 style="color:#a5f3fc;margin:4px 2px 10px;font-size:15px">Profile</h3>
@@ -618,12 +587,19 @@ svg{display:block}
 <input class="inp" id="setName" placeholder="Full name" autocomplete="off">
 <input class="inp" id="setRole" placeholder="Target role" autocomplete="off">
 <input class="inp" id="setLoc" placeholder="Location" autocomplete="off">
+<label style="color:#94a3b8;font-size:13px">Reply language — English by default. If you write to Pappu in your own language, it replies in that language.</label>
+<select class="inp" id="setLang"><option>English</option><option>Telugu</option><option>Hindi</option><option>Tamil</option><option>Kannada</option><option>Malayalam</option><option>Bengali</option><option>Marathi</option><option>Punjabi</option><option>Gujarati</option><option>Urdu</option><option>Spanish</option><option>French</option><option>German</option><option>Portuguese</option><option>Arabic</option><option>Russian</option><option>Chinese</option><option>Japanese</option><option>Korean</option><option>Turkish</option><option>Vietnamese</option><option>Indonesian</option></select>
 <button class="go" onclick="saveProfile()">Save profile</button>
 <p class="note" id="profileStatus"></p>
-<h3 style="color:#a5f3fc;margin:18px 2px 10px;font-size:15px">Auto-submit job applications</h3>
+<h3 style="color:#a5f3fc;margin:18px 2px 10px;font-size:15px">💼 Jobs — LinkedIn & career portals</h3>
+<p class="note" id="linkedinStatus"></p>
 <label style="display:flex;align-items:center;gap:10px;color:#e2e8f0;font-size:14px"><input type="checkbox" id="setAutoSubmit" onchange="setAutoSubmit()" style="width:18px;height:18px"> Auto-submit job applications</label>
-<p class="note">Off by default — turn it on only if you want Pappu to click submit on a job application by itself. It only ever submits jobs that pass every check (posted within 48 hours, honest fit 100, advertised salary, UK role, no invented skills, no duplicate). Casino / gambling roles always need your decision, duplicates are never resubmitted, and CAPTCHA / verification links still need you. Every auto-submission is logged for your review.</p>
+<p class="note">Off by default — turn it on only if you want Pappu to click submit on a job application by itself. It only ever submits jobs that pass every check (posted within 48 hours, honest fit 100, salary £35,000 or the advertised maximum when lower, UK role, no invented skills, no duplicate). Casino / gambling roles always need your decision, duplicates are never resubmitted, and CAPTCHA / verification links still need you. Every auto-submission is logged for your review.</p>
 <p class="note" id="autoSubmitStatus"></p>
+<div style="display:flex;gap:8px;align-items:center"><input class="inp" id="setDailyCap" type="number" min="1" max="20" placeholder="Daily apply cap (default 5)" autocomplete="off" style="flex:1;min-width:0"><button class="go" onclick="setDailyCap()" style="flex:0 0 auto">Save cap</button></div>
+<p class="note" id="capStatus"></p>
+<p class="note">Just ask in chat — "find LinkedIn jobs", "apply to this link" — and Pappu does it through the browser, saying plainly what happened. LinkedIn is slow by design (a few a day) so your account stays safe.</p>
+<div id="jobsLog" style="margin-top:12px"></div>
 <h3 style="color:#a5f3fc;margin:18px 2px 10px;font-size:15px">API keys</h3>
 <p class="note">Pappu has no built-in AI keys — add your own free keys. They stay on this device, encrypted. A saved key shows right in its field as ✅ saved ••••last4, so you can see it is stored. Tap the 👁️ next to a field to see the full key (only you, on this screen — it is never sent anywhere else). Tap <b>Test</b> next to a key to check it really works — it sends one tiny "hi" through that provider only and shows ✅ working or ❌ + the reason. Any one key is enough to chat; more keys mean faster answers and automatic fallback when one provider is busy.</p>
 <div style="display:flex;gap:8px;align-items:center"><input class="inp" id="setGemini" type="password" placeholder="Gemini API key" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="keyEye" onclick="toggleKey('gemini', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#e2e8f0;border-radius:10px;padding:10px 12px;font-size:16px;cursor:pointer" title="Show key">👁️</button><button type="button" class="keyTest" onclick="testKey('gemini', this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#22d3ee;border-radius:10px;padding:10px 12px;font-size:14px;cursor:pointer" title="Test this key">Test</button></div>
@@ -657,6 +633,12 @@ svg{display:block}
 <p class="note">Connect your Google account once — Gmail, Calendar and Drive, read-only. Pappu can then read your mail (including OTP codes for job-site logins), show your upcoming events, and find your Drive files. It cannot send mail or change anything. Your Google tokens stay encrypted on the server, only you can use them, and you can disconnect any time.</p>
 <div style="display:flex;gap:8px"><button class="go" onclick="connectGoogle()" style="flex:1">Connect Google</button><button class="go" onclick="disconnectGoogle()" style="flex:1;background:linear-gradient(90deg,#334155,#1e293b)">Disconnect</button></div>
 <p class="note" id="googleStatus"></p>
+<h3 style="color:#a5f3fc;margin:18px 2px 10px;font-size:15px">✉️ Gmail login</h3>
+<p class="note">The simple way to sign in to Gmail — enter your Gmail email and password here once. Pappu signs in through its browser and reads your mail (including OTP codes for job-site logins). If Google asks you to verify, you finish that step yourself — Pappu never works around it. Your password stays encrypted on the server, only you can see it (tap 👁️ to view). You can also use Connect Google above instead — either way works.</p>
+<input class="inp" id="setGmailEmail" placeholder="Gmail email" autocomplete="off">
+<div style="display:flex;gap:8px;align-items:center"><input class="inp" id="setGmailPass" type="password" placeholder="Gmail password" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="keyEye" onclick="toggleGmailPass(this)" style="flex:0 0 auto;background:#1e293b;border:1px solid #334155;color:#e2e8f0;border-radius:10px;padding:10px 12px;font-size:16px;cursor:pointer" title="Show password">👁️</button></div>
+<div style="display:flex;gap:8px"><button class="go" onclick="saveGmailLogin()" style="flex:1">Save Gmail login</button><button class="go" onclick="signInGmail()" style="flex:1;background:linear-gradient(90deg,#334155,#1e293b)">Sign in now</button><button class="go" onclick="deleteGmailLogin()" style="flex:1;background:linear-gradient(90deg,#b91c1c,#7f1d1d)">Remove</button></div>
+<p class="note" id="gmailLoginStatus"></p>
 <h3 style="color:#a5f3fc;margin:18px 2px 10px;font-size:15px">Account</h3>
 <div class="row"><b id="acctEmail"></b></div>
 <button class="go" onclick="signOut()" style="background:linear-gradient(90deg,#b91c1c,#7f1d1d)">Sign out</button>
@@ -741,13 +723,28 @@ function typing(){
   thread.scrollTop = thread.scrollHeight;
   return d;
 }
-function pickVoice(){
+function pickVoice(lang){
   var vs = speechSynthesis.getVoices() || [];
-  var i;
+  var i, p;
+  var pref = (lang === 'te') ? ['te-IN', 'te']
+    : (lang === 'hi') ? ['hi-IN', 'hi']
+    : (lang === 'ta') ? ['ta-IN', 'ta']
+    : ['en-IN', 'en-GB', 'en-US', 'en'];
+  for(p = 0; p < pref.length; p++){
+    for(i = 0; i < vs.length; i++){
+      if(vs[i].lang && vs[i].lang.indexOf(pref[p]) === 0) return vs[i];
+    }
+  }
+  // Neerja by name when present (the agent's own voice on the phone).
   for(i = 0; i < vs.length; i++){ if(vs[i].name && vs[i].name.toLowerCase().indexOf('neerja') > -1) return vs[i]; }
-  for(i = 0; i < vs.length; i++){ if(vs[i].lang && vs[i].lang.indexOf('en-IN') === 0) return vs[i]; }
-  for(i = 0; i < vs.length; i++){ if(vs[i].lang && vs[i].lang.indexOf('en-GB') === 0) return vs[i]; }
-  return null;
+  return vs.length ? vs[0] : null;
+}
+function detectSpeakLang(text){
+  // Script-first, like the server: Telugu / Devanagari / Tamil chars.
+  if(/[\u0C00-\u0C7F]/.test(text)) return 'te';
+  if(/[\u0900-\u097F]/.test(text)) return 'hi';
+  if(/[\u0B80-\u0BFF]/.test(text)) return 'ta';
+  return 'en';
 }
 var speakAudio = null;
 var speakSeq = 0;
@@ -758,14 +755,37 @@ function stopSpeak(){
 function speakBrowser(text){
   // Fallback: the browser's own voice (robotic, but always there).
   if(!('speechSynthesis' in window) || !text) return;
+  var lang = detectSpeakLang(text);
   try{
     speechSynthesis.cancel();
-    var u = new SpeechSynthesisUtterance(text.slice(0, 500));
-    u.rate = 1;
-    var v = pickVoice();
-    if(v) u.voice = v;
-    speechSynthesis.speak(u);
+    // iOS Safari drops an utterance spoken right after cancel():
+    // wait a beat, and resume if the engine paused itself.
+    setTimeout(function(){
+      try{
+        if(speechSynthesis.paused) speechSynthesis.resume();
+        var u = new SpeechSynthesisUtterance(text.slice(0, 500));
+        u.rate = 1;
+        u.lang = (lang === 'te') ? 'te-IN' : (lang === 'hi') ? 'hi-IN' : (lang === 'ta') ? 'ta-IN' : 'en-IN';
+        var v = pickVoice(lang);
+        if(v) u.voice = v;
+        speechSynthesis.speak(u);
+      }catch(e){}
+    }, 120);
   }catch(e){}
+}
+function unlockAudio(){
+  // iOS Safari blocks audio/speech started outside a user tap.
+  // The voice toggle IS a tap, so unlock the audio session here:
+  // resume the AudioContext and warm the voice list, so later
+  // replies (which arrive after a network round-trip) can play.
+  try{
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if(AC){
+      if(!window._ac) window._ac = new AC();
+      if(window._ac.state === 'suspended') window._ac.resume();
+    }
+  }catch(e){}
+  try{ speechSynthesis.getVoices(); }catch(e){}
 }
 function speak(text){
   if(!speakOn || !text) return;
@@ -784,13 +804,19 @@ function speak(text){
     a.onended = function(){ URL.revokeObjectURL(url); if(speakAudio === a) speakAudio = null; };
     a.onerror = function(){ URL.revokeObjectURL(url); if(speakAudio === a){ speakAudio = null; if(mySeq === speakSeq) speakBrowser(text); } };
     a.play().catch(function(){ if(speakAudio === a){ speakAudio = null; if(mySeq === speakSeq) speakBrowser(text); } });
-  }).catch(function(){ if(mySeq === speakSeq) speakBrowser(text); });
+  }).catch(function(){
+    if(mySeq !== speakSeq) return;
+    if(!('speechSynthesis' in window)){
+      // No server audio AND no browser voice: say so plainly
+      // instead of staying silent.
+      bubble('Voice could not play right now — the spoken reply failed. The text reply above is still there.', 'pappu');
+      return;
+    }
+    speakBrowser(text);
+  });
 }
 function toggleSpeak(){
-  if(!('speechSynthesis' in window)){
-    bubble('Voice not supported in this browser — try Chrome', 'pappu');
-    return;
-  }
+  unlockAudio();
   speakOn = !speakOn;
   var b = document.getElementById('spk');
   b.textContent = speakOn ? 'voice on' : 'voice off';
@@ -798,7 +824,7 @@ function toggleSpeak(){
   if(speakOn) speak('Voice on bro, nenu Pappu.');
   else stopSpeak();
 }
-var clownOn = true;
+var clownOn = false;
 async function toggleClown(){
   var d = await api('/api/clown', {on: !clownOn});
   clownOn = !!d.on;
@@ -895,33 +921,89 @@ function quick(cmd){ input.value = cmd; send(); }
 function fill(text){ input.value = text; input.focus(); }
 input.addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); send(); } });
 var rec = null;
+var mediaRec = null;
+var mediaChunks = [];
 function toggleMic(){
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   var btn = document.getElementById('mic');
-  if(!SR){ bubble('Voice not supported in this browser — try Chrome', 'pappu'); return; }
-  if(rec){ rec.stop(); rec = null; btn.classList.remove('live'); return; }
-  rec = new SR();
-  rec.lang = 'en-IN';
-  rec.interimResults = true;
-  rec.onresult = function(e){
-    var interim = '', finalTxt = '';
-    for(var i = e.resultIndex; i < e.results.length; i++){
-      if(e.results[i].isFinal) finalTxt += e.results[i][0].transcript;
-      else interim += e.results[i][0].transcript;
-    }
-    input.value = finalTxt || interim;
-    if(finalTxt) send();
-  };
-  rec.onend = function(){ rec = null; btn.classList.remove('live'); };
-  rec.onerror = function(){ rec = null; btn.classList.remove('live'); };
-  btn.classList.add('live');
-  try{ rec.start(); }catch(e){ btn.classList.remove('live'); }
+  if(SR){
+    if(rec){ rec.stop(); rec = null; btn.classList.remove('live'); return; }
+    rec = new SR();
+    rec.lang = 'en-IN';
+    rec.interimResults = true;
+    rec.onresult = function(e){
+      var interim = '', finalTxt = '';
+      for(var i = e.resultIndex; i < e.results.length; i++){
+        if(e.results[i].isFinal) finalTxt += e.results[i][0].transcript;
+        else interim += e.results[i][0].transcript;
+      }
+      input.value = finalTxt || interim;
+      if(finalTxt) send();
+    };
+    rec.onend = function(){ rec = null; btn.classList.remove('live'); };
+    rec.onerror = function(){ rec = null; btn.classList.remove('live'); };
+    btn.classList.add('live');
+    try{ rec.start(); }catch(e){ btn.classList.remove('live'); }
+    return;
+  }
+  // iOS Safari has no SpeechRecognition — record with MediaRecorder
+  // and send the clip to the server, which transcribes it with
+  // Groq Whisper (free, your saved Groq key).
+  if(!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    bubble('Voice input is not available in this browser — type your message instead.', 'pappu');
+    return;
+  }
+  if(mediaRec && mediaRec.state === 'recording'){ mediaRec.stop(); return; }
+  navigator.mediaDevices.getUserMedia({audio: true}).then(function(stream){
+    var mime = '';
+    ['audio/webm', 'audio/mp4', 'audio/ogg'].forEach(function(m){
+      if(!mime && window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(m)) mime = m;
+    });
+    mediaChunks = [];
+    try{ mediaRec = mime ? new MediaRecorder(stream, {mimeType: mime}) : new MediaRecorder(stream); }
+    catch(e){ bubble('Could not start the mic — check the microphone permission in Safari settings.', 'pappu'); return; }
+    mediaRec.ondataavailable = function(e){ if(e.data && e.data.size) mediaChunks.push(e.data); };
+    mediaRec.onstop = function(){
+      try{ stream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+      btn.classList.remove('live');
+      var blob = new Blob(mediaChunks, {type: (mediaRec && mediaRec.mimeType) || mime || 'audio/webm'});
+      mediaRec = null;
+      if(!blob.size){ bubble('Nothing was recorded — try again.', 'pappu'); return; }
+      var fd = new FormData();
+      var ext = (blob.type.indexOf('mp4') > -1) ? 'voice.m4a' : (blob.type.indexOf('ogg') > -1) ? 'voice.ogg' : 'voice.webm';
+      fd.append('audio', blob, ext);
+      fetch('/api/listen', {method: 'POST', body: fd}).then(function(r){ return r.json(); }).then(function(d){
+        if(d && d.text){ input.value = d.text; send(); }
+        else bubble((d && d.error) || 'Voice input did not hear anything — try again.', 'pappu');
+      }).catch(function(){ bubble('Voice input failed — check your connection and try again.', 'pappu'); });
+    };
+    mediaRec.start();
+    btn.classList.add('live');
+    bubble('Listening… tap the mic again to stop.', 'pappu');
+  }).catch(function(){
+    bubble('Microphone is blocked — allow it in Safari (aA → Website Settings → Microphone), then tap the mic again.', 'pappu');
+  });
 }
+// If this browser can do neither live recognition nor recording,
+// grey the mic out so it is never a dead button.
+(function initMic(){
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var ok = !!SR || (!!window.MediaRecorder && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia));
+  var btn = document.getElementById('mic');
+  if(btn && !ok){ btn.style.opacity = '.35'; btn.title = 'Voice input is not available in this browser — type your message instead.'; }
+  try{
+    if('speechSynthesis' in window){
+      speechSynthesis.getVoices();
+      speechSynthesis.onvoiceschanged = function(){ speechSynthesis.getVoices(); };
+    }
+  }catch(e){}
+})();
 function openMenu(){ document.getElementById('menu').classList.add('open'); }
 function closeMenu(){ document.getElementById('menu').classList.remove('open'); }
 var curScreen = null;
 function openScreen(name){
   closeMenu();
+  stopBrowserPoll();
   document.querySelectorAll('.screen').forEach(function(s){ s.classList.remove('open'); });
   document.getElementById('scr-' + name).classList.add('open');
   curScreen = name;
@@ -935,13 +1017,41 @@ function openScreen(name){
   if(name === 'connect') loadConn();
   if(name === 'cloud') loadCloud();
   if(name === 'monitor') loadMonitor();
+  if(name === 'browser') startBrowserPoll();
   if(name === 'admin') loadAdmin();
   if(name === 'settings') loadSettings();
 }
 function closeScreen(){
+  stopBrowserPoll();
   document.querySelectorAll('.screen').forEach(function(s){ s.classList.remove('open'); });
   curScreen = null;
 }
+// Browser view (v36): Pappu's browser, live in the app — the page
+// it is on, a screenshot per step, and what it is doing right now.
+// Polls every 2 seconds while the screen is open; stops on close.
+var browserTimer = null;
+async function loadBrowser(){
+  var d = await api('/api/browser/view');
+  var s = document.getElementById('browserStatus');
+  var u = document.getElementById('browserUrl');
+  var img = document.getElementById('browserShot');
+  var steps = document.getElementById('browserSteps');
+  if(!d || d.error){ s.textContent = 'Could not load the browser view — ' + ((d && d.error) || 'try again'); return; }
+  if(!d.browsing && !d.url){ s.textContent = 'Pappu is not browsing right now — ask it to open a site in chat and watch here.'; u.textContent = ''; img.style.display = 'none'; steps.innerHTML = ''; return; }
+  s.textContent = (d.action || 'Browsing') + (d.updated_at ? ' • ' + String(d.updated_at).slice(11, 19) : '');
+  u.textContent = d.url || '';
+  if(d.has_screenshot){ img.src = '/api/browser/screenshot?t=' + Date.now(); img.style.display = 'block'; }
+  else img.style.display = 'none';
+  if(d.steps && d.steps.length){
+    var html = '<p class="note"><b>What Pappu did</b></p>';
+    d.steps.slice().reverse().forEach(function(st){
+      html += '<p class="note">' + String(st.time || '').slice(11, 19) + ' — ' + String(st.action || '').replace(/</g,'&lt;') + '</p>';
+    });
+    steps.innerHTML = html;
+  }
+}
+function startBrowserPoll(){ loadBrowser(); if(browserTimer) clearInterval(browserTimer); browserTimer = setInterval(loadBrowser, 2000); }
+function stopBrowserPoll(){ if(browserTimer){ clearInterval(browserTimer); browserTimer = null; } }
 function esc(s){ return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 async function api(path, body, headers){
   var o = {method: body ? 'POST' : 'GET', headers: Object.assign({'Content-Type':'application/json'}, headers || {})};
@@ -1141,6 +1251,7 @@ async function loadSettings(){
     document.getElementById('setCallName').value = p.call_name || '';
     document.getElementById('setRole').value = p.target_role || '';
     document.getElementById('setLoc').value = p.location || '';
+    document.getElementById('setLang').value = p.language || 'English';
   }
   document.getElementById('profileStatus').textContent = '';
   var a = await api('/api/auto-submit');
@@ -1148,6 +1259,8 @@ async function loadSettings(){
   await refreshKeyStatus();
   await loadLogins();
   await loadGoogle();
+  await loadJobs();
+  await loadGmailLogin();
 }
 async function setAutoSubmit(){
   var on = document.getElementById('setAutoSubmit').checked;
@@ -1265,7 +1378,8 @@ async function saveProfile(){
     name: document.getElementById('setName').value,
     call_name: document.getElementById('setCallName').value,
     target_role: document.getElementById('setRole').value,
-    location: document.getElementById('setLoc').value});
+    location: document.getElementById('setLoc').value,
+    language: document.getElementById('setLang').value});
   var s = document.getElementById('profileStatus');
   s.textContent = d.ok ? 'Saved.' : ('Could not save — ' + (d.error || 'try again'));
 }
@@ -1365,6 +1479,87 @@ async function disconnectGoogle(){
   var d = await api('/api/google/disconnect', {});
   if(d && d.ok){ await loadGoogle(); }
   else if(s) s.textContent = 'Could not disconnect — ' + ((d && d.error) || 'try again');
+}
+// Jobs (v36): LinkedIn status, daily cap, applications log.
+// The user talks in chat to apply — this screen only shows
+// what happened and the few settings that need a number.
+async function loadJobs(){
+  var s = document.getElementById('linkedinStatus');
+  var d = await api('/api/linkedin/status');
+  if(!d || d.error){ s.textContent = 'Jobs status could not load — ' + ((d && d.error) || 'try again'); return; }
+  s.textContent = (d.linkedin_login_saved ? '✅ LinkedIn login saved' + (d.linkedin_username ? ' (' + d.linkedin_username + ')' : '') : 'LinkedIn login not saved — save it in Saved Logins above to apply on LinkedIn.') +
+    '  •  Today: ' + d.today_submitted + ' submitted (cap ' + d.daily_cap + ').' +
+    '  •  Auto-apply is ' + (d.auto_apply_on ? 'ON' : 'OFF') + '.';
+  var cap = document.getElementById('setDailyCap');
+  if(cap && !cap.value) cap.value = d.daily_cap;
+  var log = document.getElementById('jobsLog');
+  var l = await api('/api/linkedin/log');
+  if(!l || l.error){ log.textContent = ''; return; }
+  if(!l.entries || !l.entries.length){ log.innerHTML = '<p class="note">No applications yet.</p>'; return; }
+  var html = '<p class="note"><b>Recent applications</b></p>';
+  l.entries.forEach(function(e){
+    var t = (e.title || 'Role') + ' — ' + (e.company || '');
+    var st = e.status || '';
+    var note = e.note || e.confirmation || '';
+    html += '<p class="note">' + String(t).replace(/</g,'&lt;') + ' — <b>' + st + '</b>' + (note ? ' — ' + String(note).replace(/</g,'&lt;').slice(0,120) : '') + '</p>';
+  });
+  log.innerHTML = html;
+}
+async function setDailyCap(){
+  var v = parseInt(document.getElementById('setDailyCap').value, 10);
+  var s = document.getElementById('capStatus');
+  var d = await api('/api/linkedin/cap', {cap: v});
+  if(d && d.ok){ s.textContent = 'Daily cap saved: ' + d.cap + ' applications a day.'; loadJobs(); }
+  else s.textContent = 'Could not save — ' + ((d && d.error) || 'try again');
+}
+// Gmail login (v36): the simple Gmail sign-in — email + password,
+// encrypted like Saved Logins, eye toggle to view, Sign in now
+// to connect straight away. A Google security check comes back
+// as a plain message for the user to finish themselves.
+async function loadGmailLogin(){
+  var s = document.getElementById('gmailLoginStatus');
+  var d = await api('/api/gmail-login');
+  if(!d || d.error){ s.textContent = 'Could not load Gmail login status — ' + ((d && d.error) || 'try again'); return; }
+  window._gmailLoginId = d.login_id || null;
+  if(d.saved){
+    s.textContent = '✅ Gmail login saved for ' + d.email + ' — Pappu can sign in and read your mail.';
+    var el = document.getElementById('setGmailEmail');
+    if(el && !el.value) el.value = d.email;
+    var p = document.getElementById('setGmailPass');
+    if(p && !p.value) p.placeholder = '✅ saved ••••••••';
+  } else {
+    s.textContent = 'Not saved yet — enter your Gmail email + password above, or use Connect Google instead.';
+  }
+}
+async function saveGmailLogin(){
+  var e = document.getElementById('setGmailEmail').value;
+  var p = document.getElementById('setGmailPass').value;
+  var s = document.getElementById('gmailLoginStatus');
+  var d = await api('/api/gmail-login', {email: e, password: p});
+  if(d && d.ok){ s.textContent = '✅ Gmail login saved for ' + d.email + '.'; document.getElementById('setGmailPass').value = ''; loadGmailLogin(); }
+  else s.textContent = 'Could not save — ' + ((d && d.error) || 'try again');
+}
+async function signInGmail(){
+  var s = document.getElementById('gmailLoginStatus');
+  s.textContent = 'Signing in to Gmail… (this can take a few seconds)';
+  var d = await api('/api/gmail-login/signin', {});
+  if(d && d.ok){ s.textContent = '✅ Signed in to Gmail — mail and OTP codes are ready.'; }
+  else if(d && d.needs_verification){ s.textContent = '⚠️ Google asked for a security check — finish it in your browser once, then tap Sign in now again.'; }
+  else s.textContent = 'Could not sign in — ' + ((d && d.error) || 'try again');
+}
+async function toggleGmailPass(btn){
+  var el = document.getElementById('setGmailPass');
+  if(el.type === 'text'){ el.value = ''; el.type = 'password'; btn.textContent = '👁️'; loadGmailLogin(); return; }
+  if(window._gmailLoginId){
+    var d = await api('/api/logins/reveal?id=' + window._gmailLoginId);
+    if(d && d.password){ el.value = d.password; el.type = 'text'; btn.textContent = '🙈'; return; }
+  }
+  el.type = 'text'; btn.textContent = '🙈';
+}
+async function deleteGmailLogin(){
+  var d = await api('/api/gmail-login/delete', {});
+  if(d && d.ok){ document.getElementById('setGmailPass').value = ''; document.getElementById('setGmailPass').placeholder = 'Gmail password'; loadGmailLogin(); }
+  else document.getElementById('gmailLoginStatus').textContent = 'Could not remove — ' + ((d && d.error) || 'try again');
 }
 async function signOut(){
   try{ await fetch('/api/auth/signout', {method:'POST'}); }catch(e){}
@@ -1493,6 +1688,65 @@ class H(BaseHTTPRequestHandler):
                                "kind": kind, "mime": mime}),
                    200, "application/json")
 
+    def _handle_listen(self, ctx):
+        """Voice input (v36): the phone records with MediaRecorder
+        (iOS Safari has no SpeechRecognition) and posts the audio
+        as multipart/form-data (field "audio"). Transcribed with
+        Groq Whisper on the user's own saved Groq key (tts.py).
+        The audio is transcribed and dropped — never stored, never
+        logged. Max 5 MB / ~1 minute of speech. Returns
+        {"ok": true, "text": ...} or {"error": ...} with a plain
+        message (no key? -> add the free Groq key in Settings)."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 5 * 1024 * 1024:
+            return self._send_json(
+                {"error": "No audio, or the clip is too long "
+                          "(keep it under a minute)."}, 400)
+        ctype = self.headers.get("Content-Type", "") or ""
+        if "multipart/form-data" not in ctype:
+            return self._send_json(
+                {"error": "Voice input needs the audio file."}, 400)
+        boundary = None
+        for part in ctype.split(";"):
+            part = part.strip()
+            if part.startswith("boundary="):
+                boundary = part.split("=", 1)[1].strip().strip('"')
+        if not boundary:
+            return self._send_json(
+                {"error": "Voice input needs the audio file."}, 400)
+        raw = self.rfile.read(length)
+        data, filename = None, "voice.webm"
+        sep = ("--" + boundary).encode()
+        for chunk in raw.split(sep):
+            if b'name="audio"' not in chunk:
+                continue
+            head, _, body = chunk.partition(b"\r\n\r\n")
+            if not body:
+                continue
+            m = re.search(rb'filename="([^"]*)"', head)
+            if m:
+                filename = m.group(1).decode("utf-8", "ignore") \
+                    or "voice.webm"
+            data = body
+            if data.endswith(b"\r\n"):
+                data = data[:-2]
+            break
+        if not data:
+            return self._send_json(
+                {"error": "No audio was recorded — try again."}, 400)
+        try:
+            from tts import transcribe_audio, TranscribeError
+            text = transcribe_audio(data, filename, ctx)
+        except TranscribeError as e:
+            return self._send_json({"error": str(e)}, 400)
+        except Exception as e:
+            return self._send_json(
+                {"error": f"Voice input failed: {e}"}, 502)
+        return self._send_json({"ok": True, "text": text or ""})
+
     # ---------------------------------------------------------------- GET
     def do_GET(self):
         p = urlparse(self.path).path
@@ -1575,6 +1829,7 @@ class H(BaseHTTPRequestHandler):
                 "call_name": ctx.profile.get("call_name", ""),
                 "target_role": job_hunt.get("target_role", ""),
                 "location": ctx.profile.get("location", ""),
+                "language": ctx.profile.get("language", "English"),
             })
         elif p == "/api/keys/reveal":
             # Eye toggle: return this signed-in user's OWN saved key
@@ -1784,6 +2039,45 @@ class H(BaseHTTPRequestHandler):
             # Per-user auto-submit toggle state (v30). Missing key
             # means OFF. Never another user's state, never the owner's.
             self._send_json({"on": _auto_submit_state(ctx)})
+        elif p == "/api/linkedin/status":
+            # Jobs status for Settings → Jobs (v36): LinkedIn login
+            # saved? auto-apply on? daily cap? today's counts?
+            # Never any password value.
+            from linkedin_apply import linkedin_status
+            self._send_json(linkedin_status(ctx))
+        elif p == "/api/linkedin/log":
+            # This user's application log, newest first (v36).
+            from auto_submit import read_log_entries
+            entries = read_log_entries(ctx)
+            self._send_json({"entries": entries[-20:][::-1],
+                             "total": len(entries)})
+        elif p == "/api/gmail-login":
+            # Gmail login status (v36): saved? which address?
+            # Never any password value.
+            from gmail_browser import gmail_login_status
+            self._send_json(gmail_login_status(ctx.user_id))
+        elif p == "/api/browser/view":
+            # Visible Browser view (v36): what Pappu's browser is
+            # doing right now — URL, title, action, last steps.
+            # Never any password or form content.
+            from browser_tools import browser_view_state
+            self._send_json(browser_view_state(ctx))
+        elif p == "/api/browser/screenshot":
+            # The Browser view's live screenshot (v36): this user's
+            # own latest browser screenshot, or 404 when Pappu has
+            # not browsed yet. Session-gated like everything else.
+            from browser_tools import browser_screenshot_path
+            shot = browser_screenshot_path(ctx)
+            if shot is None or not os.path.isfile(shot):
+                return self._send_json(
+                    {"error": "No browser screenshot yet."}, 404)
+            data = shot.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
         elif p == "/api/backup":
             # Zip of THIS user's data files (not media — it can be
             # 1 GB; media stays on the device). Never includes
@@ -1826,6 +2120,12 @@ class H(BaseHTTPRequestHandler):
             if ctx is None:
                 return
             return self._handle_upload(ctx)
+        # --- Voice input needs raw audio (multipart), not JSON. ---
+        if path == "/api/listen":
+            ctx = self._require_auth()
+            if ctx is None:
+                return
+            return self._handle_listen(ctx)
         # --- Everything below needs a signed-in user. ---
         ctx = self._require_auth()
         if ctx is None:
@@ -1867,6 +2167,52 @@ class H(BaseHTTPRequestHandler):
             if not ok:
                 return self._send_json({"error": "No such login."}, 404)
             return self._send_json({"ok": True})
+        if path == "/api/linkedin/cap":
+            # Daily apply cap (v36): 1-20, saved in this user's own
+            # profile job_hunt. Never another user's.
+            try:
+                cap = int(body.get("cap", 0))
+            except (TypeError, ValueError):
+                return self._send_json({"error": "Bad cap value."}, 400)
+            from apply_common import set_daily_cap
+            from tools import load_profile, save_profile
+            profile = load_profile(ctx)
+            cap = set_daily_cap(profile, cap)
+            save_profile(profile, ctx)
+            return self._send_json({"ok": True, "cap": cap})
+        if path == "/api/gmail-login":
+            # Save the Gmail login (v36): email + password,
+            # encrypted per-user in the v33 vault. The password
+            # value is never logged.
+            from gmail_browser import save_gmail_login
+            result = save_gmail_login(
+                ctx.user_id, body.get("email", ""),
+                body.get("password", ""))
+            if not result.get("ok"):
+                return self._send_json(
+                    {"error": result.get("error")}, 400)
+            log_action("Gmail login saved", ctx)
+            return self._send_json(result)
+        if path == "/api/gmail-login/signin":
+            # Sign in to Gmail now with the saved login (v36).
+            # Runs the browser sign-in; Google may ask for a
+            # security check — that comes back as needs_verification
+            # for the user to finish themselves.
+            from gmail_browser import gmail_sign_in
+            try:
+                result = gmail_sign_in(ctx)
+            except Exception as e:
+                return self._send_json(
+                    {"error": f"Gmail sign-in failed: {e}"}, 502)
+            return self._send_json(result)
+        if path == "/api/gmail-login/delete":
+            # Remove the saved Gmail login (v36).
+            from gmail_browser import delete_gmail_login
+            result = delete_gmail_login(ctx.user_id)
+            if not result.get("ok"):
+                return self._send_json(
+                    {"error": result.get("error")}, 400)
+            return self._send_json(result)
         if path in ("/api/google/disconnect", "/api/gmail/disconnect"):
             # Disconnect Google (v35): revoke the token at Google
             # (best effort) and delete the stored tokens. The user
@@ -1969,17 +2315,25 @@ class H(BaseHTTPRequestHandler):
             self._send_stream(gen)
             return
         if path == "/api/speak":
-            # Human-like voice (free Edge TTS). Returns mp3.
+            # Spoken reply (v36, tts.py): free Edge TTS first, then
+            # free Google TTS — Edge alone fails from this server
+            # (its websocket TLS handshake is rejected through the
+            # egress proxy; Google TTS is plain HTTPS and works).
+            # The voice follows the reply language (Neerja for
+            # English, Shruti for Telugu, Swara for Hindi...).
             # Any failure -> JSON error; the browser falls back to
             # its built-in voice, so voice never goes silent.
             text = str(body.get("text", "") or "")[:1000].strip()
             if not text:
                 return self._send(json.dumps({"error": "no text"}),
                                   400, "application/json")
+            lang = str(body.get("lang", "") or "").strip()[:5] or None
             voice = ((ctx.profile.get("calls") or {}).get("voice_edge")
-                     or "en-IN-NeerjaNeural")
+                     or None)
             try:
-                data = _edge_tts_mp3(text, voice)
+                from tts import synthesize
+                data, source = synthesize(text, voice=voice,
+                                          language=lang)
             except Exception as e:
                 return self._send(
                     json.dumps({"error": f"tts failed: {e}"}),
@@ -1990,6 +2344,7 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "audio/mpeg")
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-TTS-Source", source)
             self.end_headers()
             self.wfile.write(data)
             return
@@ -2024,6 +2379,18 @@ class H(BaseHTTPRequestHandler):
                     job_hunt["target_role"] = str(body.get("target_role") or "")[:200].strip()
                 if "location" in body:
                     profile["location"] = str(body.get("location") or "")[:200].strip()
+                if "language" in body:
+                    # Reply-language default (v36): English unless
+                    # the user picks another language here. Only
+                    # names from language.LANGUAGES are accepted.
+                    try:
+                        from language import LANGUAGES
+                        _names = {n for _c, n in LANGUAGES}
+                        _lang = str(body.get("language") or "").strip()
+                        if _lang in _names:
+                            profile["language"] = _lang
+                    except Exception:
+                        pass
                 _save_json("profile.json", profile, ctx)
                 jh = profile.get("job_hunt") or {}
                 out = json.dumps({"ok": True, "profile": {
@@ -2031,7 +2398,8 @@ class H(BaseHTTPRequestHandler):
                     "call_name": profile.get("call_name", ""),
                     "target_role": jh.get("target_role", "")
                                    if isinstance(jh, dict) else "",
-                    "location": profile.get("location", "")}})
+                    "location": profile.get("location", ""),
+                    "language": profile.get("language", "English")}})
             elif path == "/api/reply":
                 d = draft_reply(body.get("incoming", ""),
                                 body.get("channel", "whatsapp"), ctx=ctx)
