@@ -48,6 +48,7 @@ import json
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 from tools import app_dir
 
@@ -157,8 +158,22 @@ def _record_step(page, ctx, label):
             pass
         now = datetime.now(timezone.utc).isoformat()
         entry = _VIEWS.setdefault(user_id, {"steps": []})
+        vp = page_viewport(page)
         entry.update({"url": url, "title": title, "action": label,
-                      "updated_at": now})
+                      "updated_at": now,
+                      "viewport_w": vp["width"],
+                      "viewport_h": vp["height"]})
+        # A verification flag belongs to the page that raised it —
+        # once the browser is on a different host, it no longer
+        # applies, so a later step clears it.
+        if entry.get("needs_verification"):
+            try:
+                if urlparse(url).netloc.lower() != entry.get(
+                        "needs_verification_host", ""):
+                    entry["needs_verification"] = False
+                    entry["needs_verification_host"] = ""
+            except Exception:
+                pass
         steps = entry.setdefault("steps", [])
         steps.append({"time": now, "action": label, "url": url})
         del steps[:-10]
@@ -189,8 +204,264 @@ def browser_view_state(ctx=None):
         "action": state.get("action", ""),
         "updated_at": state.get("updated_at", ""),
         "has_screenshot": bool(shot is not None and shot.is_file()),
+        # v37: the live page's size — the screenshot is exactly
+        # this big, so the Browser view maps a tap on the picture
+        # onto the page. Plus whether the current page asked for a
+        # verification code after an auto sign-in.
+        "viewport_w": state.get("viewport_w", 1280),
+        "viewport_h": state.get("viewport_h", 720),
+        "needs_verification": bool(
+            state.get("needs_verification", False)),
         "steps": list(state.get("steps", [])),
     }
+
+
+def get_page(ctx=None):
+    """The live page for this user, or None when no browser is
+    open for them. Never launches a browser — live_go is the one
+    that starts it. (v37: the Browser view's tap/type/back
+    actions use this; they never start a browser on their own.)"""
+    if _STATE.get("page") is None:
+        return None
+    if ctx is not None and _STATE.get("user_id") != ctx.user_id:
+        return None
+    try:
+        if _STATE["page"].is_closed():
+            return None
+    except Exception:
+        return None
+    return _STATE["page"]
+
+
+def page_viewport(page):
+    """Viewport size of the live page — the screenshot is exactly
+    this big, so a tap at a fraction of the picture maps onto the
+    page. Playwright's default is 1280x720; a real page reports
+    its own size."""
+    try:
+        vp = page.viewport_size
+        if vp:
+            return {"width": int(vp.get("width") or 1280),
+                    "height": int(vp.get("height") or 720)}
+    except Exception:
+        pass
+    return {"width": 1280, "height": 720}
+
+
+def _first_present(page, selectors):
+    """First selector in the list that matches something on the
+    page, or None. (vault_login and gmail_sign_in each had their
+    own copy of this — the shared one lives here now.)"""
+    for sel in selectors:
+        try:
+            loc = page.locator(sel).first
+            if loc.count() > 0:
+                return loc
+        except Exception:
+            continue
+    return None
+
+
+def _fill_login_form(page, username, password):
+    """Fill a login form that is already on the page and submit
+    it. The shared core of vault_login and the v37 auto sign-in:
+    find the username + password fields, fill them, click submit
+    (or press Enter). Returns (True, None) on a clean fill, or
+    (False, reason) — reason is "no_form" or the error text.
+    The password is only ever typed into this site's own form,
+    and the caller drops the reference right after."""
+    user_field = _first_present(page, (
+        "#username", "input[name='session_key']",
+        "input[type='email']", "input[autocomplete='username']",
+        "input[name*='user']", "input[name*='email']",
+        "input[type='text']",
+    ))
+    pass_field = _first_present(page, (
+        "#password", "input[type='password']",
+    ))
+    if user_field is None or pass_field is None:
+        return False, "no_form"
+    try:
+        user_field.fill(username, timeout=10000)
+        pass_field.fill(password, timeout=10000)
+        submit = _first_present(page, (
+            "button[type='submit']",
+            "button:has-text('Sign in')",
+        ))
+        if submit is not None:
+            submit.click(timeout=10000)
+        else:
+            pass_field.press("Enter")
+        page.wait_for_timeout(2500)
+    except Exception as e:
+        return False, str(e)
+    return True, None
+
+
+def _login_form_present(page):
+    """True when the page is showing a login form — a password
+    field plus a username/email field. (v37 auto sign-in only
+    fires on a real login page, never on any other form.)"""
+    try:
+        if page.locator("input[type='password']").count() == 0:
+            return False
+    except Exception:
+        return False
+    try:
+        return page.locator(
+            "input[type='email'], input[type='text'], "
+            "input[autocomplete='username'], input[name*='user'], "
+            "input[name*='email']").count() > 0
+    except Exception:
+        return False
+
+
+def _match_saved_login(saved, host):
+    """The saved login whose site matches this page's host, or
+    None. "linkedin" matches www.linkedin.com; a full saved
+    address like "www.linkedin.com" matches the bare host too.
+    Gmail is excluded — it has its own two-step flow
+    (gmail_sign_in), handled separately in maybe_auto_sign_in."""
+    host = (host or "").lower()
+    if not host:
+        return None
+    for entry in saved or []:
+        site = (entry.get("site") or "").strip().lower()
+        if not site or site == "gmail":
+            continue
+        key = site.replace(" ", "")
+        if len(key) >= 3 and (key in host or host in key):
+            return entry
+    return None
+
+
+# Auto sign-in attempts (v37): user_id -> {"host", "site", "at"}.
+# One attempt per host+site, then no retry for 10 minutes — so a
+# wrong password or a 2FA wall never turns into a fill loop.
+_AUTO_SIGNIN = {}
+
+
+def maybe_auto_sign_in(page, ctx):
+    """Auto sign-in (v37): when the browser lands on a login
+    page for a site the user saved in Settings → Saved Logins,
+    sign in with that saved login by itself.
+
+    The password comes only from the user's own encrypted vault,
+    is typed only into that site's own login form, and is never
+    logged, returned or shown. Gmail goes through its own
+    two-step flow (gmail_sign_in). Returns a small dict:
+    {"signed_in": site} | {"needs_2fa": True, "site": site} |
+    {"ok": False, "reason": ...} — and never raises, so a failed
+    sign-in can never break the browsing action that led here.
+    Called after open / click (Pappu browsing) and after go / tap
+    (the user driving in the Browser view)."""
+    try:
+        if ctx is None or page is None:
+            return {"ok": False, "reason": "no_browser"}
+        try:
+            host = urlparse(page.url or "").netloc.lower()
+        except Exception:
+            host = ""
+        if not host:
+            return {"ok": False, "reason": "no_url"}
+        user_id = ctx.user_id
+        last = _AUTO_SIGNIN.get(user_id)
+        if (last and last.get("host") == host
+                and time.time() - last.get("at", 0) < 600):
+            return {"ok": False, "reason": "already_tried"}
+        if not _login_form_present(page):
+            return {"ok": False, "reason": "no_login_form"}
+        try:
+            from logins import list_logins, reveal_login
+            saved = list_logins(user_id)
+        except Exception:
+            return {"ok": False, "reason": "vault_unavailable"}
+        # Gmail: its own two-step flow, which navigates to Gmail
+        # itself and handles the already-signed-in case.
+        if host in ("mail.google.com", "accounts.google.com") \
+                or host.endswith(".google.com"):
+            gmail = [e for e in saved
+                     if (e.get("site") or "").strip().lower() == "gmail"]
+            if not gmail:
+                return {"ok": False, "reason": "no_saved_login"}
+            _AUTO_SIGNIN[user_id] = {"host": host, "site": "gmail",
+                                     "at": time.time()}
+            try:
+                result = json.loads(gmail_sign_in(ctx))
+            except Exception as e:
+                return {"ok": False, "reason": f"gmail_error: {e}"}
+            if result.get("ok"):
+                _record_step(page, ctx,
+                             "Signed in to Gmail (saved login)")
+                return {"signed_in": "gmail"}
+            if result.get("needs_verification"):
+                _VIEWS.setdefault(user_id, {}).update(
+                    {"needs_verification": True,
+                     "needs_verification_host": host})
+                return {"needs_2fa": True, "site": "gmail"}
+            return {"ok": False,
+                    "reason": result.get("error", "gmail_sign_in_failed")}
+        match = _match_saved_login(saved, host)
+        if match is None:
+            return {"ok": False, "reason": "no_saved_login"}
+        _AUTO_SIGNIN[user_id] = {"host": host, "site": match["site"],
+                                 "at": time.time()}
+        try:
+            creds = reveal_login(user_id, match["id"])
+        except Exception:
+            return {"ok": False, "reason": "vault_unavailable"}
+        if not creds:
+            return {"ok": False, "reason": "login_gone"}
+        ok, err = _fill_login_form(page, creds["username"],
+                                   creds["password"])
+        # Never keep the password around: drop it now.
+        creds = None
+        if not ok:
+            if err == "no_form":
+                return {"ok": False, "reason": "no_login_form"}
+            return {"ok": False, "reason": f"fill_failed: {err}"}
+        _record_step(page, ctx,
+                     f"Signed in to {match['site']} (saved login)")
+        try:
+            text = _page_text(page, 3000).lower()
+        except Exception:
+            text = ""
+        if any(m in text for m in (
+                "verification code", "two-step", "two factor",
+                "security code", "enter the code", "check your email")):
+            _VIEWS.setdefault(user_id, {}).update(
+                {"needs_verification": True,
+                 "needs_verification_host": host})
+            return {"needs_2fa": True, "site": match["site"]}
+        if "incorrect" in text and "password" in text:
+            return {"ok": False, "reason": "wrong_password"}
+        try:
+            if page.locator("input[type='password']").count() > 0:
+                return {"ok": False, "reason": "still_on_login_page"}
+        except Exception:
+            pass
+        notice = _blocked_notice(page)
+        if notice:
+            return {"ok": False, "reason": "blocked"}
+        return {"signed_in": match["site"]}
+    except Exception as e:
+        return {"ok": False, "reason": f"auto_sign_in_error: {e}"}
+
+
+def _safe_auto_sign_in(page, ctx):
+    """maybe_auto_sign_in, but never raising and never returning
+    a no-op: None when nothing happened (no login form, no saved
+    login, already tried), else the result dict. Used after open
+    / click so the browsing result can carry it."""
+    try:
+        result = maybe_auto_sign_in(page, ctx)
+    except Exception:
+        return None
+    if result.get("reason") in ("no_browser", "no_url",
+                                "no_login_form", "no_saved_login",
+                                "already_tried"):
+        return None
+    return result
 
 
 def _user_dirs(ctx=None):
@@ -374,13 +645,22 @@ def browser(action, url="", selector="", text="", headed=False,
                   # v36.1: tell the model the user can watch this
                   # live in the Browser view — so the chat reply
                   # says so instead of only describing the page.
+                  # v37: and take over there — tap the page, type,
+                  # or use the address bar.
                   "watch": ("The user can watch this live in the "
-                            "Browser view (menu → 🌐 Browser) — tell "
-                            "them so when you reply.")}
+                            "Browser view (menu → 🌐 Browser) — and "
+                            "take over there any time: tap the page "
+                            "to click it, type, or use the address "
+                            "bar. Tell them so when you reply.")}
         notice = _blocked_notice(page)
         if notice:
             result["blocked_notice"] = notice
         _record_step(page, ctx, f"Opened {page.url}")
+        # v37: landed on a login page for a saved site? Sign in
+        # with the saved login by itself.
+        auto = _safe_auto_sign_in(page, ctx)
+        if auto:
+            result["auto_sign_in"] = auto
         return json.dumps(result)
 
     # Everything below needs an open browser.
@@ -460,8 +740,14 @@ def browser(action, url="", selector="", text="", headed=False,
         except Exception as e:
             return _err(f"Could not click {label}: {e}")
         _record_step(page, ctx, f"Clicked {label}")
-        return json.dumps({"ok": True, "clicked": label,
-                           "url": page.url, "title": page.title()})
+        result = {"ok": True, "clicked": label,
+                  "url": page.url, "title": page.title()}
+        # v37: the click may have landed on a login page for a
+        # saved site — sign in with the saved login by itself.
+        auto = _safe_auto_sign_in(page, ctx)
+        if auto:
+            result["auto_sign_in"] = auto
+        return json.dumps(result)
 
     if action == "text":
         result = {"ok": True, "url": page.url, "title": page.title(),
@@ -606,45 +892,19 @@ def vault_login(site, login_url="", ctx=None):
     except Exception as e:
         return _err(f"Could not open the sign-in page: {e}")
 
-    def _first_present(selectors):
-        for sel in selectors:
-            try:
-                loc = page.locator(sel).first
-                if loc.count() > 0:
-                    return loc
-            except Exception:
-                continue
-        return None
-
-    user_field = _first_present((
-        "#username", "input[name='session_key']",
-        "input[type='email']", "input[autocomplete='username']",
-        "input[name*='user']", "input[name*='email']",
-        "input[type='text']",
-    ))
-    pass_field = _first_present((
-        "#password", "input[type='password']",
-    ))
-    if user_field is None or pass_field is None:
-        return json.dumps({
-            "ok": False,
-            "error": "Could not find the sign-in form on that page — "
-                     "the site may have changed, or you may already "
-                     "be signed in. Open the page and check."})
-    try:
-        user_field.fill(creds["username"], timeout=10000)
-        pass_field.fill(creds["password"], timeout=10000)
-        submit = _first_present((
-            "button[type='submit']",
-            "button:has-text('Sign in')",
-        ))
-        if submit is not None:
-            submit.click(timeout=10000)
-        else:
-            pass_field.press("Enter")
-        page.wait_for_timeout(2500)
-    except Exception as e:
-        return _err(f"Sign-in did not go through: {e}")
+    # Fill the form with the shared filler (v37) — same fields,
+    # same submit, as the auto sign-in uses.
+    ok, err = _fill_login_form(page, creds["username"],
+                               creds["password"])
+    if not ok:
+        if err == "no_form":
+            return json.dumps({
+                "ok": False,
+                "error": "Could not find the sign-in form on that "
+                         "page — the site may have changed, or you "
+                         "may already be signed in. Open the page "
+                         "and check."})
+        return _err(f"Sign-in did not go through: {err}")
     _record_step(page, ctx, f"Signing in to {site}")
     # Never keep the password around: drop the reference now.
     creds = None
@@ -667,16 +927,15 @@ def vault_login(site, login_url="", ctx=None):
             "error": ("Sign-in failed — the saved password looks "
                       "wrong. Update it in Settings → Saved Logins "
                       "and try again.")})
-    if pass_field is not None:
-        try:
-            if page.locator("input[type='password']").count() > 0:
-                return json.dumps({
-                    "ok": False,
-                    "error": ("Still on the sign-in page — sign-in "
-                              "did not go through. Check the saved "
-                              "login in Settings → Saved Logins.")})
-        except Exception:
-            pass
+    try:
+        if page.locator("input[type='password']").count() > 0:
+            return json.dumps({
+                "ok": False,
+                "error": ("Still on the sign-in page — sign-in "
+                          "did not go through. Check the saved "
+                          "login in Settings → Saved Logins.")})
+    except Exception:
+        pass
     notice = _blocked_notice(page)
     if notice:
         return json.dumps({"ok": False, "error": notice})

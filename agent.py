@@ -575,7 +575,10 @@ def _system_instruction(profile, ctx=None, message=None):
         "what happened or what you still need from them. When you "
         "browse, tell the user they can watch live in the Browser "
         "view (menu → 🌐 Browser) — the page you are on, a "
-        "screenshot per step, and what you are doing. "
+        "screenshot per step, and what you are doing — and take "
+        "over there any time (tap to click, type, address bar). "
+        "When the browser lands on a login page for a site they "
+        "saved in Settings → Saved Logins, it signs in by itself. "
     )
 
     rules = hunt.get("rules") or []
@@ -682,7 +685,7 @@ def _function_declarations():
         decl("drive_search", "Search the user's Google Drive files by name (read-only). Returns name / type / modified / link. Works only after the user connects Google in Settings — if it is not connected, say so plainly and point to Settings.",
              {"query": S(type=STR, description="File name to look for, e.g. 'CV' or 'offer letter'")},
              ["query"]),
-        decl("browse", "Control a real Chromium browser on the user's computer (Playwright). Use it ONLY for a site/task they named. Actions: open, fill, click, text, links, select, upload, screenshot, wait, status, close. RULES: never type or handle passwords — if a page needs a login, stop and tell the user to log in once in that browser, or use a login they saved in Settings → Saved Logins (LinkedIn / Gmail sign-in uses their own saved login, typed only into that site's own form by the server, never by you); never auto-submit a job application, send a message, or pay for anything unless the user explicitly told you to do THAT action (pass confirm=true only then — filling a form is fine without it); never work around captchas or bot checks — if a site blocks you, say so plainly. AUTO-SUBMIT (v30, per-user, OFF by default): a job-application submit/apply click may go through WITHOUT confirm=true ONLY when the user turned auto-submit on in their own Settings AND check_auto_submit allowed that exact job for them — pass auto_submit='true' only then, and only for that job's page. Every other consequential click (send / pay / checkout / purchase / post / publish) still needs confirm=true. The browser keeps its own logged-in profile between runs.",
+        decl("browse", "Control a real Chromium browser on the user's computer (Playwright). Use it ONLY for a site/task they named. Actions: open, fill, click, text, links, select, upload, screenshot, wait, status, close. RULES: never type or handle passwords — if a page needs a login, use a login they saved in Settings → Saved Logins (LinkedIn / Gmail sign-in uses their own saved login, typed only into that site's own form by the server, never by you); never auto-submit a job application, send a message, or pay for anything unless the user explicitly told you to do THAT action (pass confirm=true only then — filling a form is fine without it); never work around captchas or bot checks — if a site blocks you, say so plainly. AUTO SIGN-IN (v37): when the browser lands on a login page for a site the user saved in Settings → Saved Logins, it signs in with that saved login by itself — tell the user when that happened. LIVE BROWSER (v37): the user watches live AND can take over in the Browser view (menu → 🌐 Browser) — tap the page to click it, type, or use the address bar — so when you browse, tell them they can watch and take over there. AUTO-SUBMIT (v30, per-user, OFF by default): a job-application submit/apply click may go through WITHOUT confirm=true ONLY when the user turned auto-submit on in their own Settings AND check_auto_submit allowed that exact job for them — pass auto_submit='true' only then, and only for that job's page. Every other consequential click (send / pay / checkout / purchase / post / publish) still needs confirm=true. The browser keeps its own logged-in profile between runs.",
              {"action": S(type=STR, description="open, fill, click, text, links, select, upload, screenshot, wait, status or close"),
               "url": S(type=STR, description="Full http(s) URL, for open"),
               "selector": S(type=STR, description="CSS selector, for fill/click/select/upload"),
@@ -1808,7 +1811,9 @@ def _capability_reply(message: str, ctx=None):
         return (
             "Yes bro — I do run a browser, and you can watch it live "
             "in the Browser view (menu → 🌐 Browser): the page I'm "
-            "on, a screenshot at each step, and what I'm doing. Ask "
+            "on, a screenshot at each step, and what I'm doing. And "
+            "you can take over any time — tap the page to click it, "
+            "type with the box below, or go to any address. Ask "
             "me to open a site or paste a link and I'll show it "
             "there.")
     if _GMAIL_CAP_Q_RE.search(message):
@@ -2166,8 +2171,11 @@ def _fast_system_prompt(ctx=None, message=None) -> str:
         "Settings. "
         "(3) You DO run a browser: when you browse, the user can "
         "watch live in the Browser view (menu → 🌐 Browser) — the "
-        "page, a screenshot per step, and what you are doing. Never "
-        "say you don't have a browser. "
+        "page, a screenshot per step, and what you are doing — and "
+        "take over there any time (tap to click, type, address "
+        "bar). When the browser lands on a login page for a site "
+        "they saved in Settings → Saved Logins, it signs in by "
+        "itself. Never say you don't have a browser. "
         "(4) Teach English — a daily lesson, practice corrections "
         "and a streak (menu → Learn English). "
         "(5) Write documents and PDFs for the user (notes, CVs, "

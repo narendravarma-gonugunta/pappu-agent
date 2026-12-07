@@ -279,6 +279,25 @@ in Settings; only the defaults are fixed):
 
 ---
 
+## v37 — Live in-app browser: watch AND take over, like Muse's own browser
+
+**His ask (7 Dec 2026): "Like you dear" — Pappu's browser should work the way Muse's does.** Muse's live browser runs in the cloud, opens real pages, signs in with saved logins, clicks and fills forms, shows the live page as it works, and lets the user watch and take over at any time. v36 gave Pappu the watch half (a screenshot-only Browser view). v37 adds the takeover half.
+
+**What is new:**
+- **Take over from the Browser view (menu → 🌐 Browser, new `live_browser.py`):** tap the screenshot to click that point in the live page (mapped from the picture onto the page by viewport size); a Type box types into whatever field is focused; an address bar goes to any `https://` address; Back and Stop buttons. One request at a time, so taps cannot pile up. The view still polls every 2 seconds and shows a fresh screenshot after every step.
+- **Auto sign-in (`browser_tools.maybe_auto_sign_in`):** when the browser lands on a login page for a site saved in Settings → Saved Logins, it signs in with that saved login by itself — whether Pappu drove there (after `browse open` / `click`) or the user tapped there. The password comes only from the user's own encrypted vault, is typed only into that site's own login form, and is never logged, returned or shown. Gmail goes through its own two-step flow (`gmail_sign_in`). One attempt per host+site, then no retry for 10 minutes, so a wrong password or a 2FA wall never turns into a fill loop. When a verification code is asked for, the Browser view says so and the user types the code with the Type box.
+- **The login-form filler is now shared:** `vault_login` and auto sign-in both use `_fill_login_form` in browser_tools.py — same fields, same submit — instead of two copies.
+- **The agent knows:** the `browse` tool description, the fast prompt's capability line, the full tool-path prompt, and the deterministic "can you show me your browser" reply all now say the user can watch live AND take over (tap to click, type, address bar), and that sign-in happens by itself for saved sites.
+- **Home page untouched:** still chat-only — avatar + name, thread, input. No boxes. The browser lives in the menu Browser view only.
+
+**Guardrails (unchanged, and they cover the takeover too):** a user tap is the user's OWN click, like clicking in their own browser — Pappu never clicks submit / send / pay on its own; agent-driven consequential clicks still need confirm=True or the auto-submit gate. Typing into a password field is refused in the Type box ("save the login in Settings → Saved Logins and the browser signs in by itself"); typed text is never logged — the step line only says "You typed into the page". Bot-checks / CAPTCHAs still need the user; the browser never works around them.
+
+**Tests: 59/59 unit + 24/24 drive, all pass** (`/tmp/v37_test/unit.py`, `/tmp/v37_test/drive.py`). Unit tests run the real takeover + auto sign-in logic against fake pages; drive tests run the real server from a temp copy (fresh data dir, test secret) through every new endpoint plus the served Browser screen.
+
+**Honest limits:** the view streams live screenshots — one per step, not a video stream (light enough for the free server), so the picture updates after each action, not continuously; taps and typing have a short delay (the round trip to the cloud browser). Some sites block headless/cloud browsers outright, and a bot-check still stops the browser and needs the user. Playwright is NOT installed in this VM, so no real Chromium ran here — the browser boundary is stubbed in tests (a launch attempt fails cleanly with "Playwright is not installed"), and the first real run happens on Railway after deploy, where the v34 nixpacks.toml already installs the system libraries + Chromium. The single-user laptop agent was NOT changed.
+
+---
+
 ## v36.3 — Gemini timeout fix + OpenRouter key fix
 
 **Found by a live health check (7 Dec 2026):** chat works, but only Groq passed its Test — Gemini, OpenRouter and NVIDIA all failed. Two of the three are app-side bugs, fixed here. NVIDIA still fails with 403: its saved key itself is rejected, so that one needs a fresh key from build.nvidia.com (nothing in code can fix a bad key).
@@ -326,7 +345,8 @@ in Settings; only the defaults are fixed):
 
 - **New menu → 🌐 Browser screen:** while Pappu browses (a job portal, LinkedIn, Gmail login, any page), the user sees the live page it is on — the current URL, a screenshot that updates at every step (open / click / fill / select / upload), and a short line of what it is doing right now, plus the last few steps. The view polls every 2 seconds while open. In chat, Pappu says it is browsing and points at the Browser view.
 - **How it works:** `browser_tools._record_step` runs after every browsing action (never breaking the action itself), saving `browser_live.png` in the calling user's own data dir and keeping the last 10 steps in memory. New endpoints `GET /api/browser/view` and `GET /api/browser/screenshot` (both session-gated, 401 without auth; the screenshot is this user's own file only).
-- **Honest limit:** it shows the page live via screenshots — one per step, not a video stream (light enough for the free server). It is NOT a full interactive browser the user can click in; the user watches and Pappu drives.
+- **Take over (v37):** the user can drive the same browser from the Browser view — tap the screenshot to click that point in the page, type into the focused field, go to any address, go back, stop. New endpoints `POST /api/browser/go|tap|type|back|stop` (all session-gated). When the browser lands on a login page for a site saved in Settings → Saved Logins, it signs in with that saved login by itself.
+- **Honest limit:** it shows the page live via screenshots — one per step, not a video stream (light enough for the free server). The picture updates after each action, not continuously, and taps/typing have a short delay. It is a live picture of the page, not a pixel-perfect native browser, and some sites block headless/cloud browsers outright.
 
 ### Clown mode is OFF by default (v36)
 
@@ -708,7 +728,8 @@ Be plain about this — none of the following has been done:
 | `activity.py` | Per-user activity log (v30): counts + timestamps only, daily rollups |
 | `replies.py` | Message-reply drafts (WhatsApp / LinkedIn / Gmail / Telegram) |
 | `youtube.py` | YouTube video packages (scripts, prompts, SEO) — planning only, no rendering |
-| `browser_tools.py` | Browser control (Playwright + Chromium) — laptop only, with guardrails (no passwords through the generic fill tool, auto-submit only for an approved job-application submit/apply click, no captcha tricks); new actions links / select / upload, label-aware fill, vault login + Gmail sign-in (v36) |
+| `browser_tools.py` | Browser control (Playwright + Chromium) — laptop only, with guardrails (no passwords through the generic fill tool, auto-submit only for an approved job-application submit/apply click, no captcha tricks); new actions links / select / upload, label-aware fill, vault login + Gmail sign-in (v36); auto sign-in on login pages for saved sites + shared login-form filler + live page/viewport access (v37) |
+| `live_browser.py` | Live in-app browser takeover (v37): tap the screenshot to click, type into the focused field, go to an address, back, stop — all session-gated, per-user, passwords never typed (password fields refused) |
 | `voice.py` / `voice_chat.py` | Free Edge neural voice (own voice only, no cloning) + voice mode — laptop only |
 | `gmail_tools.py` / `gmail_setup.py` | Optional Gmail read + draft (OAuth) — laptop only |
 | `memory.py` | Per-user memory storage |

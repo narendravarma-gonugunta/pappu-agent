@@ -582,7 +582,7 @@ svg{display:block}
 <div class="screen" id="scr-connect"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">🔗 Connections</div><div style="width:60px"></div></header><div class="body"><select class="inp" id="connPlatform"><option>Instagram</option><option>Facebook</option><option>WhatsApp</option><option>LinkedIn</option><option>YouTube</option><option>Telegram</option><option>X</option></select><input class="inp" id="connUser" placeholder="Username"><input class="inp" id="connUrl" placeholder="Profile link (https://...)"><button class="go" onclick="addConn()">Connect account</button><div class="note">Accounts ikkada save avuthayi. Real login/connect official apps lo ne — agent login cheyyaledu, passwords adagadu.</div><div id="connBody" style="margin-top:12px"></div></div></div>
 <div class="screen" id="scr-cloud"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">☁️ Cloud Backup</div><div style="width:60px"></div></header><div class="body"><p class="note">Nee agent data (memory, ideas, goals, logins, connections) laptop lo matrame untundi. Backup download chesi Google Drive / OneDrive lo save chesko — appudu data safe ga untundi.</p><button class="go" onclick="downloadBackup()">⬇ Download backup (.zip)</button><p class="note"><b>Auto-sync:</b> pappu-agent folder ni OneDrive lo move cheste, anni files automatic ga cloud lo sync avuthayi.</p><div id="cloudBody"></div></div></div>
 <div class="screen" id="scr-monitor"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">👀 Monitor</div><div style="width:60px"></div></header><div class="body"><button class="go" id="pauseBtn" onclick="togglePause()">⏸ Pause agent</button><p class="note">Agent chese prathi pani ikkada live ga kanapaduthundi. Thappu unte chat lo correct cheyyi — agent nee correction follow avuthundi. Pause chesthe agent kottha pani cheyyadu, nee message kosam wait chesthundi.</p><div id="monitorBody"></div></div></div>
-<div class="screen" id="scr-browser"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">🌐 Browser</div><div style="width:60px"></div></header><div class="body"><p class="note">This is Pappu's browser, live — the same page it is looking at right now. You watch; Pappu drives. It shows a live screenshot (one per step), not a browser you can click in yourself.</p><p class="note" id="browserStatus">Pappu is not browsing right now.</p><p class="note" id="browserUrl" style="word-break:break-all"></p><img id="browserShot" alt="" style="width:100%;border:1px solid #1e293b;border-radius:12px;display:none"><div id="browserSteps" style="margin-top:12px"></div></div></div>
+<div class="screen" id="scr-browser"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">🌐 Browser</div><div style="width:60px"></div></header><div class="body"><p class="note">Pappu's browser, live — the same page it is looking at right now. You watch while Pappu drives, and you can take over any time: tap the page to click it, type with the box below, or go to any address. When the browser lands on a login page for a site you saved in Settings → Saved Logins, it signs in by itself.</p><div style="display:flex;gap:6px;margin-bottom:8px"><input class="inp" id="browserUrlBar" placeholder="https://…" style="flex:1;margin:0" autocomplete="off"><button class="go" style="margin:0" onclick="browserGo()">Go</button></div><p class="note" id="browserStatus">Pappu is not browsing right now.</p><p class="note" id="browserUrl" style="word-break:break-all"></p><img id="browserShot" alt="" style="width:100%;border:1px solid #1e293b;border-radius:12px;display:none;cursor:pointer" onclick="browserTap(event)"><div style="display:flex;gap:6px;margin-top:8px"><input class="inp" id="browserTypeBox" placeholder="Type into the page…" style="flex:1;margin:0" autocomplete="off"><button class="go" style="margin:0" onclick="browserType()">Type</button></div><div style="display:flex;gap:6px;margin-top:8px"><button class="go" style="margin:0;flex:1" onclick="browserBack()">← Back</button><button class="go" style="margin:0;flex:1" onclick="browserStop()">■ Stop browser</button></div><p class="note" id="browserTakeover"></p><div id="browserSteps" style="margin-top:12px"></div></div></div>
 <div class="screen" id="scr-admin"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">👑 Admin — owner only</div><div style="width:60px"></div></header><div class="body"><p class="note">Owner only — set PAPPU_OWNER_EMAIL on the server to the owner's account email to enable this view. It shows, per user: which AI providers they connected, whether each key is working or failing, the masked last 4 digits, usage/error counts, and activity (signup, last active, chats, jobs, replies, websites, video plans, auto-submits). <b>Keys are never shown here — not even to the owner — and no message contents or private data ever appear.</b> This view is read-only: it never tests a key, never spends quota, and cannot use anyone's keys.</p><div id="adminBody"></div></div></div>
 <div class="screen" id="scr-settings"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">⚙️ Settings</div><div style="width:60px"></div></header><div class="body">
 <h3 style="color:#a5f3fc;margin:4px 2px 10px;font-size:15px">Profile</h3>
@@ -625,7 +625,7 @@ svg{display:block}
 <button class="go" onclick="saveKeys()">Save keys</button>
 <p class="note" id="keysStatus"></p>
 <h3 style="color:#a5f3fc;margin:18px 2px 10px;font-size:15px">Saved Logins</h3>
-<p class="note">Website passwords, saved like a vault — encrypted on the server, only you can see them. A saved password shows as ••••••••; tap the 👁️ next to a login to see it (tap again to hide). Auto-fill into websites comes later, with the in-app browser — this version stores and shows your logins.</p>
+<p class="note">Website passwords, saved like a vault — encrypted on the server, only you can see them. A saved password shows as ••••••••; tap the 👁️ next to a login to see it (tap again to hide). When the browser lands on a login page for a saved site, it signs in by itself with that login — and you can take over the browser any time from menu → 🌐 Browser.</p>
 <input class="inp" id="setLoginSite" placeholder="Site / App (e.g. LinkedIn)" autocomplete="off">
 <input class="inp" id="setLoginUser" placeholder="Username / Email" autocomplete="off">
 <input class="inp" id="setLoginPass" type="password" placeholder="Password" autocomplete="off">
@@ -1040,8 +1040,9 @@ async function loadBrowser(){
   var img = document.getElementById('browserShot');
   var steps = document.getElementById('browserSteps');
   if(!d || d.error){ s.textContent = 'Could not load the browser view — ' + ((d && d.error) || 'try again'); return; }
-  if(!d.browsing && !d.url){ s.textContent = 'Pappu is not browsing right now — ask it to open a site in chat and watch here.'; u.textContent = ''; img.style.display = 'none'; steps.innerHTML = ''; return; }
+  if(!d.browsing && !d.url){ s.textContent = 'Pappu is not browsing right now — ask it to open a site in chat, or type an address above and tap Go.'; u.textContent = ''; img.style.display = 'none'; steps.innerHTML = ''; return; }
   s.textContent = (d.action || 'Browsing') + (d.updated_at ? ' • ' + String(d.updated_at).slice(11, 19) : '');
+  if(d.needs_verification){ s.textContent += ' — the site asked for a verification code. Tap the code box on the page, then type the code with the Type box below.'; }
   u.textContent = d.url || '';
   if(d.has_screenshot){ img.src = '/api/browser/screenshot?t=' + Date.now(); img.style.display = 'block'; }
   else img.style.display = 'none';
@@ -1055,6 +1056,67 @@ async function loadBrowser(){
 }
 function startBrowserPoll(){ loadBrowser(); if(browserTimer) clearInterval(browserTimer); browserTimer = setInterval(loadBrowser, 2000); }
 function stopBrowserPoll(){ if(browserTimer){ clearInterval(browserTimer); browserTimer = null; } }
+// Live browser takeover (v37): tap the screenshot to click the
+// page, type into the focused field, go to an address, back, stop.
+// One request at a time (browserBusy) so taps cannot pile up.
+var browserBusy = false;
+async function browserTap(ev){
+  if(browserBusy) return;
+  var img = document.getElementById('browserShot');
+  if(!img || img.style.display === 'none') return;
+  var r = img.getBoundingClientRect();
+  if(!r.width || !r.height) return;
+  var x = (ev.clientX - r.left) / r.width;
+  var y = (ev.clientY - r.top) / r.height;
+  browserBusy = true;
+  var d = await api('/api/browser/tap', {x: x, y: y});
+  browserBusy = false;
+  var t = document.getElementById('browserTakeover');
+  if(d && d.error){ t.textContent = d.error; return; }
+  t.textContent = '';
+  loadBrowser();
+}
+async function browserGo(){
+  if(browserBusy) return;
+  var u = document.getElementById('browserUrlBar').value.trim();
+  if(!u) return;
+  if(!/^https?:\/\//i.test(u)) u = 'https://' + u;
+  browserBusy = true;
+  var d = await api('/api/browser/go', {url: u});
+  browserBusy = false;
+  var t = document.getElementById('browserTakeover');
+  if(d && d.error){ t.textContent = d.error; return; }
+  t.textContent = '';
+  loadBrowser();
+}
+async function browserType(){
+  if(browserBusy) return;
+  var box = document.getElementById('browserTypeBox');
+  var t = box.value;
+  if(!t) return;
+  browserBusy = true;
+  var d = await api('/api/browser/type', {text: t});
+  browserBusy = false;
+  var note = document.getElementById('browserTakeover');
+  if(d && d.error){ note.textContent = d.error; return; }
+  note.textContent = '';
+  box.value = '';
+  loadBrowser();
+}
+async function browserBack(){
+  if(browserBusy) return;
+  browserBusy = true;
+  await api('/api/browser/back', {});
+  browserBusy = false;
+  loadBrowser();
+}
+async function browserStop(){
+  if(browserBusy) return;
+  browserBusy = true;
+  await api('/api/browser/stop', {});
+  browserBusy = false;
+  loadBrowser();
+}
 function esc(s){ return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 async function api(path, body, headers){
   var o = {method: body ? 'POST' : 'GET', headers: Object.assign({'Content-Type':'application/json'}, headers || {})};
@@ -2170,6 +2232,39 @@ class H(BaseHTTPRequestHandler):
             if not ok:
                 return self._send_json({"error": "No such login."}, 404)
             return self._send_json({"ok": True})
+        if path in ("/api/browser/go", "/api/browser/tap",
+                    "/api/browser/type", "/api/browser/back",
+                    "/api/browser/stop"):
+            # Live in-app browser takeover (v37): the user drives
+            # Pappu's browser from the Browser view — go to an
+            # address, tap the page, type into the focused field,
+            # go back, stop. Auth is already required above, and
+            # every action only ever touches this user's own
+            # browser. Passwords never pass through here: typing
+            # into a password field is refused in live_type, and
+            # sign-in only ever uses the saved vault.
+            try:
+                from live_browser import (live_back, live_go,
+                                          live_stop, live_tap,
+                                          live_type)
+                if path == "/api/browser/go":
+                    url = str(body.get("url", "") or "").strip()
+                    if not url:
+                        return self._send_json(
+                            {"error": "Type an address first."}, 400)
+                    return self._send_json(live_go(ctx, url))
+                if path == "/api/browser/tap":
+                    return self._send_json(live_tap(
+                        ctx, body.get("x"), body.get("y")))
+                if path == "/api/browser/type":
+                    return self._send_json(live_type(
+                        ctx, body.get("text", "")))
+                if path == "/api/browser/back":
+                    return self._send_json(live_back(ctx))
+                return self._send_json(live_stop(ctx))
+            except Exception as e:
+                return self._send_json(
+                    {"error": f"Browser action failed: {e}"}, 502)
         if path == "/api/linkedin/cap":
             # Daily apply cap (v36): 1-20, saved in this user's own
             # profile job_hunt. Never another user's.
