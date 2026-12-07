@@ -137,6 +137,21 @@ def _ensure_columns(conn):
                 f"ALTER TABLE user_keys ADD COLUMN {column} BLOB")
 
 
+def _clean_key_value(value: str) -> str:
+    """Clean a pasted key before encrypting it (v36.3 — same rule as
+    providers._clean_key: strip whitespace, surrounding quotes and
+    a leading 'Bearer ' so the stored value is the bare key).
+    providers.require_key cleans again at use time, which also
+    covers keys saved before this fix."""
+    value = (value or "").strip().strip("\"'").strip()
+    while value.lower().startswith("bearer "):
+        value = value[7:].strip().strip("\"'").strip()
+    if value.lower() == "bearer":
+        # Just the word "Bearer" on its own is not a key.
+        value = ""
+    return value
+
+
 def _encrypt(fernet, value: str):
     if not value:
         return None
@@ -187,7 +202,7 @@ def set_user_keys(user_id: int, gemini_key: str = None,
             enc[field] = row[column] if row else None
             value = new_values[field]
             if value is not None:
-                enc[field] = _encrypt(fernet, value.strip())
+                enc[field] = _encrypt(fernet, _clean_key_value(value))
         set_clause = ", ".join(
             f"{column}=excluded.{column}" for column in KEY_COLUMNS.values())
         conn.execute(

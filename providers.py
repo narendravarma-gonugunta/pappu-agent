@@ -427,6 +427,34 @@ def _is_placeholder(key: str) -> bool:
         ("test", "dummy", "placeholder", "your_"))
 
 
+def _clean_key(key: str) -> str:
+    """Clean a pasted key before use (v36.3).
+
+    Users often paste the whole 'Bearer sk-or-v1-...' string from a
+    docs example, or the key with quotes / spaces around it. The
+    Authorization header then becomes 'Bearer Bearer ...' and
+    OpenRouter answers 401 'Missing Authentication header' — the
+    header IS sent, but the token is malformed, so OpenRouter treats
+    it as absent. Verified 7 Dec 2026 against the live OpenRouter
+    API: a well-formed dummy key gives 'User not found.', a
+    double-Bearer or a key without the sk-or- prefix gives 'Missing
+    Authentication header', and no header at all gives 'No cookie
+    auth credentials found'. Stripping the prefix here also fixes
+    keys that were already saved with it, without the user
+    re-pasting anything. No real provider key starts with the
+    literal word 'Bearer', so this is safe for every provider.
+    (keys.py has the same rule at save time; this copy covers keys
+    already stored.)
+    """
+    key = (key or "").strip().strip("\"'").strip()
+    while key.lower().startswith("bearer "):
+        key = key[7:].strip().strip("\"'").strip()
+    if key.lower() == "bearer":
+        # Just the word "Bearer" on its own is not a key.
+        key = ""
+    return key
+
+
 def require_key(provider_id: str, keys: dict) -> str:
     """The key for one provider, or raise ProviderError with a
     friendly 'get a free key here' message. Never returns a key to a
@@ -448,7 +476,7 @@ def require_key(provider_id: str, keys: dict) -> str:
                 "The saved Cloudflare token looks like a placeholder, "
                 "not a real token.")
         return token
-    key = (keys.get(provider_id) or "").strip()
+    key = _clean_key(keys.get(provider_id))
     if not key:
         raise ProviderError(
             provider_id,
@@ -459,6 +487,17 @@ def require_key(provider_id: str, keys: dict) -> str:
             provider_id,
             f"The saved {info['name']} key looks like a placeholder, "
             f"not a real key. Get a free key at {info['key_url']}.")
+    if provider_id == "openrouter" and not key.startswith("sk-or-v1-"):
+        # v36.3: OpenRouter answers a malformed token with 401
+        # 'Missing Authentication header', which reads like the app
+        # forgot the header — it didn't. Catch it here, before a
+        # doomed request, and say plainly what is wrong.
+        raise ProviderError(
+            provider_id,
+            "The saved OpenRouter key doesn't look like an OpenRouter "
+            "key — it should start with 'sk-or-v1-'. Re-paste just "
+            "the key in Settings (without the word 'Bearer' in front "
+            "of it). Get a free one at https://openrouter.ai/keys.")
     return key
 
 

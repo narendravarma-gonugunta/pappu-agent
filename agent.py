@@ -85,6 +85,19 @@ def _load_key(ctx=None):
     return key
 
 
+# v36.3: Gemini's per-call timeout, in milliseconds. v36 set this
+# to 8000 for speed, but the Gemini API itself rejects any
+# manually-set deadline below 10s with 400 INVALID_ARGUMENT
+# ("Manually set deadline 8s is too short. Minimum allowed deadline
+# is 10s.") — found by the live Test button on 7 Dec 2026, so every
+# Gemini call failed even with a good key. 12000 is safely above
+# the 10s floor and still a hard stop for a stuck call. The 5-second
+# reply goal still stands for the Groq fast path (providers.py
+# FAST_TIMEOUT_S = 8s, untouched) — only Gemini, the smart path,
+# takes the 12s cap.
+GEMINI_TIMEOUT_MS = 12000
+
+
 def _client(ctx=None):
     # Key first, package second: a user with no key saved gets the
     # friendly "add your key in Settings" message even when the
@@ -97,18 +110,18 @@ def _client(ctx=None):
             "The 'google-genai' package is not installed.\n"
             "Run: pip install -r requirements.txt"
         )
-    # v36 (speed fix): cap every Gemini call at 8s, not 30s. The SDK
+    # v36 (speed fix, v36.3 floor): cap every Gemini call — the SDK
     # ships with no timeout, so a stalled stream used to hang the
     # chat for minutes (the 5-minute hang on Railway, and the
-    # "Gemini busy, no reply" complaint on 6 Dec). 8s is generous
-    # for a healthy free-tier call and a hard stop for a stuck one:
-    # a timeout now raises within 8s and the caller falls back to
-    # the fast provider chain (Groq) instead of leaving the user
-    # waiting — the user asked for answers in 5 seconds, not 5
-    # minutes, and never to re-ask the same question.
+    # "Gemini busy, no reply" complaint on 6 Dec). A timeout now
+    # raises within ~12s and the caller falls back to the fast
+    # provider chain (Groq) instead of leaving the user waiting —
+    # the user asked for answers in 5 seconds, not 5 minutes, and
+    # never to re-ask the same question. See GEMINI_TIMEOUT_MS: the
+    # cap must stay at or above 10s or the API rejects the call.
     try:
         return genai.Client(api_key=key,
-                            http_options={"timeout": 8000})
+                            http_options={"timeout": GEMINI_TIMEOUT_MS})
     except TypeError:
         # Older google-genai without http_options — still works,
         # just without the timeout safety net.
