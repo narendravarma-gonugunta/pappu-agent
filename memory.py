@@ -54,6 +54,21 @@ def _learnings_file(ctx=None) -> str:
 
 _WORD_RE = re.compile(r"[a-z0-9]{3,}")
 
+# Common words carry no relevance signal — without removing them,
+# "what is the..." matches every exchange ever stored.
+_STOPWORDS = frozenset(
+    "the and for you your yours with this that what when where which "
+    "who whom how why are was were been being have has had will "
+    "would can could should shall may might must not but all any "
+    "some more most other into from about over under again once "
+    "here there then than too very just also bro please tell give "
+    "show want need like know get got one two".split())
+
+
+def _content_words(text: str) -> set:
+    return {w for w in _WORD_RE.findall((text or "").lower())
+            if w not in _STOPWORDS}
+
 
 def save_exchange(user_text: str, reply_text: str, ctx=None) -> None:
     """Append one user message + one agent reply to the forever log."""
@@ -136,29 +151,54 @@ def _load_exchanges(max_pairs=RECALL_WINDOW, ctx=None):
 def recall(query: str, limit: int = 6, ctx=None) -> str:
     """Most relevant past exchanges for this query, oldest first.
 
-    Scores each past user message by shared words with the query plus
-    a recency bonus, and returns the top `limit` as readable text.
-    Returns "" when there is nothing to remember yet.
+    v38 relevance ranking (no paid embeddings — keyword scoring done
+    properly): stopwords removed, BOTH sides of each exchange scored
+    (the reply often holds the fact the user asks about), rare words
+    weigh more than common ones (inverse document frequency inside
+    the recall window), an exact-phrase bonus, and a gentle recency
+    decay so a relevant old exchange still beats a recent irrelevant
+    one. Returns "" when there is nothing to remember yet.
 
     Only the most recent 500 exchanges are considered (tail read) —
     the log itself still keeps everything forever, but scoring the
     whole file on every reply gets slower as it grows. 500 is far
     more than the 6 recalled, so recent context is never lost.
     """
+    import math
     pairs = _load_exchanges(max_pairs=RECALL_WINDOW, ctx=ctx)
     if not pairs or not query:
         return ""
-    qwords = set(_WORD_RE.findall(query.lower()))
+    qwords = _content_words(query)
     if not qwords:
         # No keywords: just the most recent exchanges.
         chosen = pairs[-limit:]
     else:
+        docs = [_content_words(u) | _content_words(r) for u, r in pairs]
+        # Document frequency inside the window -> rarity weight.
+        df = {}
+        for words in docs:
+            for w in words & qwords:
+                df[w] = df.get(w, 0) + 1
+        n = len(pairs)
+        idf = {w: math.log(1 + n / (1 + c)) for w, c in df.items()}
+        qlow = query.lower()
+        # Two-word phrases from the query, in order — "fraud analyst"
+        # matching as a phrase beats the two words matching apart.
+        qseq = [w for w in _WORD_RE.findall(qlow)
+                if w not in _STOPWORDS]
+        bigrams = {f"{a} {b}" for a, b in zip(qseq, qseq[1:])}
         scored = []
         for i, (user, reply) in enumerate(pairs):
-            words = set(_WORD_RE.findall(user.lower()))
-            overlap = len(qwords & words)
-            # Recency bonus: newer exchanges score a little higher.
-            score = overlap * 10 + (i / max(1, len(pairs))) * 2
+            words = docs[i]
+            score = sum(idf.get(w, 0.0) for w in qwords & words)
+            hay = (user + " " + reply).lower()
+            score += 1.5 * sum(1 for bg in bigrams if bg in hay)
+            if len(qlow) >= 8 and qlow in hay:
+                score += 3.0
+            # Recency: newer exchanges score a little higher, but
+            # relevance dominates — decay is capped well below one
+            # rare-word match.
+            score += (i / max(1, n)) * 0.5
             scored.append((score, i))
         scored.sort(reverse=True)
         picked = sorted(i for _, i in scored[:limit])
@@ -257,17 +297,79 @@ def delete_learning(index: int, ctx=None):
     return removed
 
 
-def learnings_text(limit: int = MAX_LEARNINGS_IN_PROMPT, ctx=None) -> str:
-    """Taught items as prompt text, most recent `limit`, oldest first.
-    Returns "" when there is nothing taught yet.
+def learnings_text(limit: int = MAX_LEARNINGS_IN_PROMPT, ctx=None,
+                   query: str = None) -> str:
+    """Taught items as prompt text, oldest first. "" when none.
 
-    Tail-read: only the last items are parsed, so a huge learnings
-    file costs the same as a small one on every reply.
+    v38 relevance ranking: with a query, the items most relevant to
+    THIS message come first in selection (keyword overlap + recency),
+    and the most recent few are always kept — a teaching from months
+    ago that matches today's question now beats 20 recent items that
+    do not. Without a query, the most recent `limit` (old behaviour).
+
+    Tail-read: only a bounded tail window is parsed, so a huge
+    learnings file costs the same as a small one on every reply.
     """
-    items = load_learnings_tail(limit, ctx)
+    if not query:
+        items = load_learnings_tail(limit, ctx)
+        if not items:
+            return ""
+        return "\n".join(f"- {it['text']}" for it in items)
+    # Rank within a bounded tail window (teachings are capped at
+    # 500 chars, so 200 items is a small, flat cost).
+    window = _read_tail_learnings(_learnings_file(ctx), 200)
+    if not window:
+        return ""
+    if len(window) <= limit:
+        return "\n".join(f"- {it['text']}" for it in window)
+    qwords = _content_words(query)
+    scored = []
+    for i, it in enumerate(window):
+        words = _content_words(it.get("text", ""))
+        overlap = len(qwords & words)
+        score = overlap * 10 + (i / max(1, len(window))) * 2
+        scored.append((score, i))
+    scored.sort(reverse=True)
+    # Top relevant + the most recent 5, deduped, oldest first.
+    keep = {i for _, i in scored[:limit]}
+    keep |= set(range(len(window) - 5, len(window)))
+    picked = [window[i] for i in sorted(keep)][:limit + 5]
+    return "\n".join(f"- {it['text']}" for it in picked)
+
+
+def facts_text(query: str = None, limit: int = 5, ctx=None) -> str:
+    """Saved facts/preferences (memory.json) most relevant to the
+    query, as prompt text. "" when none.
+
+    v38: facts saved with remember_fact were stored but never shown
+    to the model — now the relevant ones are injected like recall.
+    Reads the same per-user memory.json tools.py writes.
+    """
+    try:
+        from tools import load_memory
+        data = load_memory(ctx)
+    except Exception:
+        return ""
+    items = []
+    for key in ("facts", "preferences"):
+        for it in data.get(key) or []:
+            text = it.get("text") if isinstance(it, dict) else it
+            if text and str(text).strip():
+                items.append(str(text).strip())
     if not items:
         return ""
-    return "\n".join(f"- {it['text']}" for it in items)
+    if query:
+        qwords = _content_words(query)
+        scored = []
+        for i, text in enumerate(items):
+            overlap = len(qwords & _content_words(text))
+            scored.append((overlap * 10 + i / max(1, len(items)), i))
+        scored.sort(reverse=True)
+        picked = [items[i] for _, i in scored[:limit]
+                  if _ > 0] or items[-limit:]
+    else:
+        picked = items[-limit:]
+    return "\n".join(f"- {t[:300]}" for t in picked)
 
 
 # Tail size for the learnings file: the last `limit` items always fit

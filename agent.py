@@ -314,18 +314,36 @@ def validate_learning(text: str, profile):
     return True, ""
 
 
-def _learnings_section(ctx=None) -> str:
+def _learnings_section(ctx=None, message=None) -> str:
     """Taught items as a system-prompt section, or "" when none.
     Used by every chat path so the agent actually applies what
-    the user taught it."""
+    the user taught it. v38: relevance-ranked against the current
+    message, so a matching old teaching beats recent unrelated
+    ones (memory.learnings_text)."""
     try:
         from memory import learnings_text
-        taught = learnings_text(ctx=ctx)
+        taught = learnings_text(ctx=ctx, query=message)
         if taught:
             name = ctx.display_name if ctx is not None else "the user"
             return ("\n\nThings " + name + " taught you — use these when "
                     "you work, they are their own instructions for you:\n"
                     + taught)
+    except Exception:
+        pass
+    return ""
+
+
+def _facts_section(ctx=None, message=None) -> str:
+    """Saved facts/preferences relevant to this message (v38).
+
+    remember_fact stored facts that were never shown to the model;
+    now the relevant ones ride along like recall does."""
+    try:
+        from memory import facts_text
+        facts = facts_text(query=message, ctx=ctx)
+        if facts:
+            name = ctx.display_name if ctx is not None else "the user"
+            return (f"\n\nSaved facts about {name}:\n" + facts)
     except Exception:
         pass
     return ""
@@ -553,34 +571,12 @@ def _system_instruction(profile, ctx=None, message=None):
     except Exception:
         pass
 
-    # v36 — LinkedIn + career-portal applying and Gmail login work
-    # the way Muse works: chat-first, plain language. The user
-    # talks in chat ("find LinkedIn jobs", "apply to this link",
-    # "check my mail") and you do the work through the browser,
-    # saying plainly what happened or what you still need from
-    # them (a CAPTCHA, a verification step, an OTP) — never a
-    # complicated setup screen, and never a clone of another app's
-    # flow. Gmail works two ways: Connect Google (OAuth) or the
-    # saved Gmail login in Settings; either way you read mail and
-    # OTP codes, and a Google security check always goes to the
-    # user to finish — you never work around it. Job applying
-    # follows the same rules as always: 48-hour posting, honest
-    # fit 100, salary GBP 35,000 (or the advertised maximum when
-    # lower), UK only, no invented skills, no casino employers,
-    # no duplicate resubmits, and never claim "submitted" without
-    # confirmation proof.
-    v36_line = (
-        "Job applying and Gmail work like Muse: the user asks in "
-        "chat and you do it through the browser, saying plainly "
-        "what happened or what you still need from them. When you "
-        "browse, tell the user they can watch live in the Browser "
-        "view (menu → 🌐 Browser) — the page you are on, a "
-        "screenshot per step, and what you are doing — and take "
-        "over there any time (tap to click, type, address bar). "
-        "When the browser lands on a login page for a site they "
-        "saved in Settings → Saved Logins, it signs in by itself. "
-    )
-
+    # v38: prompt wording/structure lives in prompts.py (role ->
+    # context -> constraints -> tool rules -> job rules -> few-shot
+    # -> live status lines). This function only computes the
+    # profile-driven lines. Job rules there are the current standing
+    # rules: non-voice only, nearly suitable (no fit-100 gate),
+    # GBP 34,000 or advertised maximum, sponsorship not a filter.
     rules = hunt.get("rules") or []
     never = hunt.get("never_claim") or []
     rules_line = ""
@@ -590,38 +586,20 @@ def _system_instruction(profile, ctx=None, message=None):
         rules_line += (f"Never claim skills they do not have: "
                        f"{', '.join(never)}.\n")
 
-    return (
-        who
-        + hunt_line
-        + f"Tone: {profile.get('tone', '')}\n"
-        + learn_line
-        + _learnings_section(ctx)
-        + "\n"
-        + "Understanding the user: their messages are often very short, "
-        + "mistyped, or Telugu mixed with English (Tanglish) — sometimes "
-        + "just one word, like \"calls\". Use their profile, memory and "
-        + "recent chat to work out what they mean. If you are truly "
-        + "unsure, ask ONE short question instead of guessing wrong. "
-        + "Never pretend you understood when you did not.\n"
-        + rules_line
-        + "Calls: you speak in YOUR OWN voice only. You never speak as "
-        + "the user and never clone their voice. On a call they put you "
-        + "on speaker and you talk as yourself.\n"
-        + "If the user shares a photo or screenshot, look at it carefully "
-        + "and answer about what you see in it.\n"
-        + otp_line
-        + auto_line
-        + v36_line
-        + _google_status_line(ctx)
-        + _language_line(message, profile)
-        + "Use your tools for live information; say plainly when you do "
-        + "not know something."
-        + " When you cannot do something because a connection is missing "
-        + "(Google/Gmail not connected, no AI key saved, etc.), say "
-        + "plainly what is missing and point the user to Settings — "
-        + "never write a generic step-by-step how-to guide for them to "
-        + "do it manually."
-        + _clown_lines(profile)
+    from prompts import tool_system_prompt
+    return tool_system_prompt(
+        who=who,
+        hunt_line=hunt_line,
+        tone=profile.get('tone', ''),
+        learn_line=learn_line,
+        learnings_section=_learnings_section(ctx, message)
+        + _facts_section(ctx, message),
+        rules_line=rules_line,
+        otp_line=otp_line,
+        auto_line=auto_line,
+        google_line=_google_status_line(ctx),
+        language_line=_language_line(message, profile),
+        clown_lines=_clown_lines(profile),
     )
 
 
@@ -700,15 +678,16 @@ def _function_declarations():
         decl("read_link", "Read a web page link the user pasted or named (a URL in their message, a portfolio / article / job page). Use this FIRST for reading a link — it fetches the page the light way (no browser needed, works on the cloud too) and returns the title + readable text, so you can summarise, review or answer about it. When the page needs JavaScript or the light read fails, it falls back to the real browser (browse) automatically. NEVER use it for a login, a submit/send/pay click, or anything the user did not name.",
              {"url": S(type=STR, description="Full http(s) URL to read")},
              ["url"]),
-        decl("check_auto_submit", "Gate a job application for auto-submit (v30, per-user, OFF by default). Returns allowed + reasons as JSON. Call this BEFORE any auto-submit click, with the job's real details — posted_within_48h must be verified on the employer's own page, ats_score is your honest 0-100 estimate (use score_job), salary_source is 'advertised' when the stated figure IS the role's advertised maximum (used when it is below GBP 35,000), or 'fixed_35000' when the stated figure is the GBP 35,000 expectation. Allowed only when: auto-submit is ON in THIS user's own Settings, posted within 48h, honest score 100, salary stated as GBP 35,000 or the advertised maximum when lower (never above the role's budget), UK location, no invented skills, cover letter (if any) only to a verified real HR contact, no duplicate risk, no human step needed. Casino/gambling employers ALWAYS block. When allowed, the job's URL is approved for this user only — then click submit with browse auto_submit='true'.",
+        decl("check_auto_submit", "Gate a job application for auto-submit (v30, per-user, OFF by default). Returns allowed + reasons as JSON. Call this BEFORE any auto-submit click, with the job's real details — posted_within_48h must be verified on the employer's own page, ats_score is your honest 0-100 estimate (use score_job; nearly suitable is 50+, the score does not need to be 100), voice_role is 'true' when the main work is telephone/call-centre duties (non-voice roles only — voice roles always block), salary_source is 'advertised' when the stated figure IS the role's advertised maximum (used when it is below GBP 34,000), or 'fixed_34000' when the stated figure is the GBP 34,000 expectation. Sponsorship is NOT a filter — never block or skip a role for sponsorship. Allowed only when: auto-submit is ON in THIS user's own Settings, posted within 48h, non-voice, nearly suitable, salary stated as GBP 34,000 or the advertised maximum when lower (never above the role's budget), UK location, no invented skills, cover letter (if any) only to a verified real HR contact, no duplicate risk, no human step needed. Casino/gambling employers ALWAYS block. When allowed, the job's URL is approved for this user only — then click submit with browse auto_submit='true'.",
              {"title": S(type=STR, description="Job title"),
               "company": S(type=STR, description="Employer name"),
               "url": S(type=STR, description="Job / application page URL"),
               "location": S(type=STR, description="Job location"),
               "posted_within_48h": S(type=STR, description="'true' only when verified on the employer's own page"),
-              "ats_score": S(type=INT, description="Honest fit estimate 0-100"),
-              "salary_stated": S(type=STR, description="The salary to state: 'GBP 35000' (the user's expectation), or the role's advertised maximum when it is below GBP 35,000"),
-              "salary_source": S(type=STR, description="'advertised' when the stated figure IS the advertised maximum, or 'fixed_35000' when it is the GBP 35,000 expectation"),
+              "ats_score": S(type=INT, description="Honest fit estimate 0-100 (nearly suitable is 50+)"),
+              "voice_role": S(type=STR, description="'true' when the main work is telephone / call-centre duties"),
+              "salary_stated": S(type=STR, description="The salary to state: 'GBP 34000' (the user's expectation), or the role's advertised maximum when it is below GBP 34,000"),
+              "salary_source": S(type=STR, description="'advertised' when the stated figure IS the advertised maximum, or 'fixed_34000' when it is the GBP 34,000 expectation"),
               "invented_skills": S(type=STR, description="'true' when the application would claim skills the user does not have"),
               "cover_letter_included": S(type=STR, description="'true' when a cover letter is included"),
               "hr_contact_verified": S(type=STR, description="'true' when the cover letter goes to a real verified HR contact"),
@@ -729,12 +708,12 @@ def _function_declarations():
              {"keywords": S(type=STR, description="Job title to search, e.g. 'Fraud Analyst'"),
               "limit": S(type=INT, description="Max jobs, default 10")},
              []),
-        decl("linkedin_apply", "Apply to ONE LinkedIn job through the browser (Easy Apply). The job is gated first (48-hour posting verified on its own page, honest fit 100, salary GBP 35,000 or the advertised maximum when lower, UK only, no invented skills, no casino employers, no duplicates) — when the gate blocks it, the result says why, plainly. With auto-submit OFF it fills the form and stops before submit, so the user reviews and clicks submit themselves. A role that does not use Easy Apply is reported with its company-portal link instead of being forced. Every outcome is logged for morning review.",
+        decl("linkedin_apply", "Apply to ONE LinkedIn job through the browser (Easy Apply). The job is gated first (48-hour posting verified on its own page, non-voice role, nearly suitable after honest tailoring, salary GBP 34,000 or the advertised maximum when lower, sponsorship is not a filter, UK only, no invented skills, no casino employers, no duplicates) — when the gate blocks it, the result says why, plainly. With auto-submit OFF it fills the form and stops before submit, so the user reviews and clicks submit themselves. A role that does not use Easy Apply is reported with its company-portal link instead of being forced. Every outcome is logged for morning review.",
              {"job_url": S(type=STR, description="Full LinkedIn job URL, e.g. 'https://www.linkedin.com/jobs/view/1234567890/'"),
               "title": S(type=STR, description="Job title, when known"),
               "company": S(type=STR, description="Employer name, when known")},
              ["job_url"]),
-        decl("portal_apply", "Apply to ONE job on a company's own career portal (Workday, Greenhouse, Lever, Ashby, Workable and other ATS portals) through the browser. Same gate as linkedin_apply — 48-hour posting, honest fit 100, salary GBP 35,000 or the advertised maximum when lower, UK only, no invented skills, no casino employers, no duplicates. When a portal needs something the agent cannot do (an account, a CAPTCHA, a video question), it stops and says so plainly. With auto-submit OFF it fills the form and stops before submit. Every outcome is logged for morning review.",
+        decl("portal_apply", "Apply to ONE job on a company's own career portal (Workday, Greenhouse, Lever, Ashby, Workable and other ATS portals) through the browser. Same gate as linkedin_apply — 48-hour posting, non-voice role, nearly suitable after honest tailoring, salary GBP 34,000 or the advertised maximum when lower, sponsorship is not a filter, UK only, no invented skills, no casino employers, no duplicates. When a portal needs something the agent cannot do (an account, a CAPTCHA, a video question), it stops and says so plainly. With auto-submit OFF it fills the form and stops before submit. Every outcome is logged for morning review.",
              {"job_url": S(type=STR, description="Full job / application page URL on the employer's own site"),
               "title": S(type=STR, description="Job title, when known"),
               "company": S(type=STR, description="Employer name, when known")},
@@ -981,6 +960,7 @@ def _run_tool(name, args, ctx=None):
             "location": args.get("location", ""),
             "posted_within_48h": str(args.get("posted_within_48h", "")).lower() == "true",
             "ats_score": args.get("ats_score", 0),
+            "voice_role": str(args.get("voice_role", "")).lower() == "true",
             "salary_stated": args.get("salary_stated", ""),
             "salary_source": args.get("salary_source", ""),
             "invented_skills": str(args.get("invented_skills", "")).lower() == "true",
@@ -1288,9 +1268,15 @@ def _expand_links(message: str, ctx=None, max_urls: int = 2) -> str:
         except Exception as e:
             got = {"ok": False, "error": str(e)}
         if got.get("ok"):
+            # v38 guardrail: fetched page text is untrusted DATA.
+            # It is fenced so instruction-like text on the page can
+            # never direct the agent (guardrails.fence_untrusted).
+            from guardrails import fence_untrusted
             title = (got.get("title") or "").strip()
             head = f"\n[Link: {url}" + (f" — {title}]" if title else "]")
-            extra.append(head + "\n" + (got.get("text") or "")[:10000])
+            extra.append(head + "\n" + fence_untrusted(
+                (got.get("text") or "")[:10000],
+                source=f"web page {url}"))
         else:
             extra.append(f"\n[Link: {url} — could not open: "
                          f"{got.get('error', 'unknown error')}]")
@@ -1369,7 +1355,8 @@ def _fast_chat_system(message: str, ctx=None) -> str:
     before, so replies sound the same whoever answers."""
     from memory import recall
     system = _fast_system_prompt(ctx, message)
-    system += _learnings_section(ctx)
+    system += _learnings_section(ctx, message)
+    system += _facts_section(ctx, message)
     mem = recall(message, ctx=ctx)
     if mem:
         name = ctx.display_name if ctx is not None else "the user"
@@ -1802,10 +1789,11 @@ def _capability_reply(message: str, ctx=None):
         return (
             "Yes bro — I can apply for jobs for you. Send me the job "
             "link and I'll apply through LinkedIn Easy Apply or the "
-            "company's career portal — only roles posted in the last "
-            "48 hours, honest fit 100, salary £35,000 (or the "
-            "advertised maximum when lower), UK only, no invented "
-            "skills, no casino, no duplicates. " + submit +
+            "company's career portal — only non-voice roles posted "
+            "in the last 48 hours, nearly suitable after honest "
+            "tailoring, salary £34,000 (or the advertised maximum "
+            "when lower), sponsorship is not a filter, UK only, no "
+            "invented skills, no casino, no duplicates. " + submit +
             " Or tell me the role and I'll find one for you.")
     if _BROWSER_Q_RE.search(message):
         return (
@@ -1947,6 +1935,32 @@ def _image_part(data: bytes, mime: str):
         return types.Part(inline_data=types.Blob(data=data, mime_type=mime))
 
 
+def _loop_run_tool(loop, name, args, ctx=None) -> str:
+    """Run one tool call through the v38 agent loop policy.
+
+    Computes the auto-submit approval for the guardrail (a browse
+    confirm click is allowed without a fresh go-ahead ONLY when the
+    auto-submit gate already approved this exact job for this user
+    on this site — the same check _run_tool repeats before the
+    click). Returns the fenced observation for the model.
+    """
+    approved = False
+    if name == "browse" and str((args or {}).get(
+            "auto_submit", "")).lower() == "true":
+        try:
+            from auto_submit import is_approved
+            from browser_tools import current_url
+            user_id = ctx.user_id if ctx is not None else None
+            approved = is_approved(
+                user_id, current_url(),
+                job_url=((args or {}).get("url") or "").strip() or None)
+        except Exception:
+            approved = False
+    return loop.run(name, args,
+                    lambda n, a: _run_tool(n, a, ctx),
+                    auto_submit_approved=approved)
+
+
 def chat_stream(message: str, history=None, image=None, ctx=None):
     """One chat turn, yielding reply text chunks as they arrive.
 
@@ -1997,7 +2011,14 @@ def chat_stream(message: str, history=None, image=None, ctx=None):
                    _image_part(data, mime)]
     total_yielded = 0
     full = []
-    for _round in range(6):  # tool-call loop, capped
+    # v38 agent loop: plan -> act -> observe -> reflect, with a
+    # plain progress line per tool step, guardrail gating,
+    # fenced tool results, per-step error recovery and a hard
+    # step limit (agent_loop.ToolLoop).
+    from agent_loop import MAX_TOOL_STEPS, ToolLoop
+    loop = ToolLoop(message)
+    finished = False
+    for _round in range(MAX_TOOL_STEPS):  # tool-call loop, capped
         calls = {}
         try:
             stream = chat.send_message_stream(content)
@@ -2059,14 +2080,26 @@ def chat_stream(message: str, history=None, image=None, ctx=None):
                     "konchem aagi malli try cheyyi.")
             raise AgentError(f"Gemini call failed: {e}")
         if not calls:
+            finished = True
             break
         parts = []
         for name, args in calls.items():
-            result = _run_tool(name, args, ctx)
+            # Plain progress line in chat — the user always sees
+            # what step is running. No boxes, just text.
+            line = loop.progress(name, args)
+            full.append(line)
+            yield line
+            result = _loop_run_tool(loop, name, args, ctx)
             parts.append(types.Part.from_function_response(
                 name=name, response={"result": result}))
         content = parts
-    if total_yielded == 0:
+    if not finished:
+        # Step limit hit with work still pending — say so plainly
+        # instead of stopping silently.
+        line = loop.step_limit_message()
+        full.append(line)
+        yield line
+    if total_yielded == 0 and loop.steps == 0:
         full.append("(No reply from the model.)")
         yield "(No reply from the model.)"
     else:
@@ -2144,45 +2177,18 @@ def _fast_system_prompt(ctx=None, message=None) -> str:
     # did — so any capability question answered on a fallback
     # provider (Groq etc.) wrongly said "I can't". Every provider
     # path reads this prompt, so the answer is the same whoever
-    # answers.
+    # answers. v38: wording lives in prompts.py with the current
+    # job rules (non-voice, nearly suitable, GBP 34,000).
     try:
         from auto_submit import auto_submit_enabled
         _auto_on = auto_submit_enabled(profile)
     except Exception:
         _auto_on = False
-    _submit_line = (
-        "Auto-submit is ON in their Settings, so you may submit an "
-        "application yourself once the checks pass."
-        if _auto_on else
-        "Auto-submit is OFF, so you fill the form and stop for the "
-        "user's own submit click.")
-    caps = (
-        "What you CAN do — say YES plainly when asked, never say you "
-        "can't: (1) Apply for jobs — LinkedIn Easy Apply and company "
-        "career portals through the browser (only roles posted in "
-        "the last 48 hours, honest fit 100, salary GBP 35,000 or the "
-        "advertised maximum when lower, UK only, no invented skills, "
-        "no casino employers, no duplicates). " + _submit_line +
-        " When asked if you can apply, offer to do it and ask for "
-        "the job link. Never say you are not a job-applying robot "
-        "or that you can't hit Apply. "
-        "(2) Read their Gmail — unread mails, search, OTP codes — "
-        "through Connect Google or the saved Gmail login in "
-        "Settings. "
-        "(3) You DO run a browser: when you browse, the user can "
-        "watch live in the Browser view (menu → 🌐 Browser) — the "
-        "page, a screenshot per step, and what you are doing — and "
-        "take over there any time (tap to click, type, address "
-        "bar). When the browser lands on a login page for a site "
-        "they saved in Settings → Saved Logins, it signs in by "
-        "itself. Never say you don't have a browser. "
-        "(4) Teach English — a daily lesson, practice corrections "
-        "and a streak (menu → Learn English). "
-        "(5) Write documents and PDFs for the user (notes, CVs, "
-        "letters) and save them in their files. "
-    )
-    return who + caps + "\n" + _google_status_line(ctx) + _language_line(
-        message, profile)
+    from prompts import fast_system_prompt
+    return fast_system_prompt(
+        who=who, auto_on=_auto_on,
+        google_line=_google_status_line(ctx),
+        language_line=_language_line(message, profile))
 
 
 def chat_stream_fast(message: str, save: bool = True, ctx=None,
@@ -2340,13 +2346,20 @@ def chat_once(message: str, history=None, ctx=None):
             "per minute/day."
         )
 
-    for _ in range(5):  # tool-call loop, capped
+    # v38 agent loop policy (guardrails, fencing, error recovery,
+    # step limit) — same as chat_stream, minus progress lines.
+    from agent_loop import MAX_TOOL_STEPS, ToolLoop
+    loop = ToolLoop(message)
+    finished = False
+    for _ in range(MAX_TOOL_STEPS):  # tool-call loop, capped
         calls = getattr(resp, "function_calls", None)
         if not calls:
+            finished = True
             break
         parts = []
         for call in calls:
-            result = _run_tool(call.name, dict(call.args or {}), ctx)
+            result = _loop_run_tool(loop, call.name,
+                                    dict(call.args or {}), ctx)
             parts.append(types.Part.from_function_response(
                 name=call.name, response={"result": result}))
         try:
@@ -2354,6 +2367,8 @@ def chat_once(message: str, history=None, ctx=None):
         except Exception as e:
             raise AgentError(f"Gemini call failed after a tool call: {e}")
     reply = (resp.text or "").strip() or "(No reply from the model.)"
+    if not finished:
+        reply += loop.step_limit_message()
     save_exchange(message, reply, ctx)
     return reply
 

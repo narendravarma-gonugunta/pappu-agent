@@ -2,7 +2,7 @@
 
 Pure, testable logic lives here so the browser flows in
 linkedin_apply.py and portals_apply.py stay thin:
-- salary parsing + the GBP 35,000 rule (state GBP 35,000, or the
+- salary parsing + the GBP 34,000 rule (state GBP 34,000, or the
   advertised maximum when it is lower — never above the role's
   budget; the Allica Bank / Moneybox lesson),
 - employer / ATS detection from a job URL,
@@ -27,9 +27,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-# The user's salary expectation (decided 6 Dec 2026 ~15:50:
-# "salary range change cheyu, 35000 pounds petu").
-TARGET_SALARY_GBP = 35000
+# The user's salary expectation: GBP 34,000 (decided 8 Dec 2026,
+# replacing the 6 Dec GBP 35,000 figure — the lower figure is the
+# price of the entry route; never state above a role's budget).
+TARGET_SALARY_GBP = 34000
 
 # Daily cap for browser applying (LinkedIn restriction risk:
 # LinkedIn detects bots — start slow). Default 5/day, the user
@@ -45,7 +46,7 @@ _AMOUNT_RE = re.compile(r"£\s*([\d,]+(?:\.\d+)?)\s*(k)?", re.IGNORECASE)
 def parse_salary_gbp(text: str):
     """All GBP amounts in `text` as (min, max) ints, or (None, None).
 
-    Understands "£35,000", "£30,000 - £38,000", "£32k" and
+    Understands "£34,000", "£30,000 - £38,000", "£32k" and
     "£32k–£38k". Anything that is not a £ figure is ignored —
     a $ or € salary is not a UK advertised figure for this rule.
     """
@@ -67,19 +68,19 @@ def salary_to_state(advertised_text: str):
     """The salary figure to state for a role, and its source.
 
     Returns (stated, source):
-    - no advertised £ figure -> ("£35,000", "fixed_35000")
-    - advertised max below £35,000 -> ("£<max>", "advertised")
-    - advertised max at/above £35,000 -> ("£35,000", "fixed_35000")
+    - no advertised £ figure -> ("£34,000", "fixed_34000")
+    - advertised max below £34,000 -> ("£<max>", "advertised")
+    - advertised max at/above £34,000 -> ("£34,000", "fixed_34000")
     The stated figure is NEVER above the role's advertised
     maximum — stating above budget is what got the Allica Bank
     and Moneybox applications rejected.
     """
     _lo, hi = parse_salary_gbp(advertised_text)
     if hi is None:
-        return ("£35,000", "fixed_35000")
+        return ("£34,000", "fixed_34000")
     if hi < TARGET_SALARY_GBP:
         return (f"£{hi:,}", "advertised")
-    return ("£35,000", "fixed_35000")
+    return ("£34,000", "fixed_34000")
 
 
 def salary_amount(stated: str):
@@ -104,6 +105,36 @@ def is_casino(url_or_text: str) -> bool:
     per role and are never auto-submitted."""
     hay = (url_or_text or "").lower()
     return any(kw in hay for kw in CASINO_KEYWORDS)
+
+
+# --- non-voice rule -------------------------------------------------
+# Standing rule (9 Dec 2026): NON-VOICE roles only. A role whose
+# MAIN work is telephone / call-centre / phone-based duties is out,
+# however good the fit otherwise. Occasional calls as a minor part
+# of an office role do not make it a voice role — the markers below
+# name voice as the core duty, not an incidental mention.
+_VOICE_MARKERS = (
+    "call centre", "call center", "contact centre", "contact center",
+    "telephone-based", "phone-based", "telephony",
+    "inbound calls", "outbound calls", "handling calls",
+    "answer calls", "answering calls", "taking calls",
+    "calls per day", "high volume of calls", "volume of inbound",
+    "telephone interviews", "phone interviews",
+    "telesales", "cold calling", "cold calls",
+    "customer calls", "merchant calls",
+)
+
+
+def looks_like_voice_role(text: str) -> bool:
+    """True when a job title/description reads as voice-led work.
+
+    Conservative by design: it fires on call-centre / telephony /
+    inbound-outbound-call language, not on a passing mention of
+    "occasional calls". The gate (auto_submit) blocks these; the
+    user can still override a specific role by applying manually.
+    """
+    hay = (text or "").lower()
+    return any(m in hay for m in _VOICE_MARKERS)
 
 
 def detect_ats(url: str, page_text: str = ""):
@@ -311,7 +342,7 @@ def screening_answers(profile: dict, salary_stated: str = "") -> dict:
     user's own profile only. Blank fields stay blank — never
     filled with another person's data or a guess."""
     hunt = (profile or {}).get("job_hunt") or {}
-    salary = (salary_stated or "").strip() or "£35,000"
+    salary = (salary_stated or "").strip() or "£34,000"
     return {
         "full_name": (profile or {}).get("name") or "",
         "first_name": ((profile or {}).get("name") or "").split(" ")[0],

@@ -14,12 +14,20 @@ unconfirmed / needs_human) is logged as one JSON line in the CALLING
 user's own data dir (auto_submit_log.jsonl) — logs never leak
 between users.
 
-Salary (v36, decided 6 Dec 2026 ~15:50): the expectation is
-GBP 35,000 — salary_source "fixed_35000" is allowed ONLY when
-the stated figure is £35,000. When a role's advertised maximum
-is below £35,000 the stated figure is that maximum instead, with
+Salary (decided 8 Dec 2026): the expectation is GBP 34,000 —
+salary_source "fixed_34000" is allowed ONLY when the stated
+figure is £34,000. When a role's advertised maximum is below
+£34,000 the stated figure is that maximum instead, with
 salary_source "advertised". A stated figure above the advertised
 maximum is never allowed (Allica Bank / Moneybox lesson).
+
+Fit + voice (standing rules, 9 Dec 2026): the old honest-fit-100
+gate is gone — the fit score no longer gates at 100. A role counts
+as NEARLY SUITABLE at an honest estimate of 50+ after tailoring;
+below that it is not nearly suitable and the gate blocks. Roles
+whose main work is voice (telephone / call-centre duties) ALWAYS
+block. Sponsorship is NOT a filter and is never checked here —
+the user applies sponsor or not, answering visa questions honestly.
 
 Approvals (v36): when the gate allows a job, approve_submission()
 registers (user_id, job URL) for this process only. A submit click
@@ -41,8 +49,13 @@ from urllib.parse import urlparse
 
 from tools import app_dir
 
-# The user's salary expectation (decided 6 Dec 2026 ~15:50).
-TARGET_SALARY_GBP = 35000
+# The user's salary expectation (decided 8 Dec 2026).
+TARGET_SALARY_GBP = 34000
+
+# Nearly-suitable floor (9 Dec 2026): the fit estimate no longer
+# gates at 100. At or above this, a role is nearly suitable after
+# honest tailoring; below it, the gate blocks with a plain reason.
+MIN_NEARLY_SUITABLE_FIT = 50
 
 # Employers / sectors that ALWAYS block auto-submit: gambling.
 # The keyword list lives in apply_common.CASINO_KEYWORDS (one
@@ -87,26 +100,31 @@ def check_auto_submit(job: dict, profile: dict, ctx=None,
 
     job fields: title, company, url, location, posted_within_48h
     (bool — caller-verified on the employer's own page), ats_score
-    (int, honest estimate), salary_stated (str), salary_source
+    (int, honest estimate — nearly suitable is 50+, the score no
+    longer gates at 100), voice_role (bool — True when the main
+    work is telephone/call-centre duties; also detected from
+    title + job_text), salary_stated (str), salary_source
     ("advertised" when the stated figure IS the advertised maximum,
-    or "fixed_35000" when it is the GBP 35,000 expectation),
+    or "fixed_34000" when it is the GBP 34,000 expectation),
     invented_skills (bool),
     hr_contact_verified (bool — True when a cover letter is sent only
     to a real HR contact; False is fine when NO cover letter is sent),
     duplicate_risk (bool), needs_human_step (bool).
-    Also reads: job_text/description (for the casino check) and
+    Also reads: job_text/description (casino + voice checks) and
     cover_letter_included (bool, default False — when False the HR
     check is skipped because no cover letter is sent).
+    Sponsorship is deliberately NOT a field and never checked:
+    it is not a filter (standing rule, 11 Dec 2026).
 
     require_auto_submit: True (default) means the gate also requires
     this user's auto-submit toggle to be ON — that is the gate for
     the agent's own submit decisions. The LinkedIn / portal flows
-    pass False: they still enforce every safety rule (48h, 100,
-    salary, UK, no invented skills, no casino, no duplicates) but
-    with auto-submit OFF they fill the form and stop before the
-    submit click, so the user reviews and clicks submit
-    themselves. The submit click itself is still refused unless
-    auto-submit is ON (see browser_tools.browser).
+    pass False: they still enforce every safety rule (48h, nearly
+    suitable, non-voice, salary, UK, no invented skills, no casino,
+    no duplicates) but with auto-submit OFF they fill the form and
+    stop before the submit click, so the user reviews and clicks
+    submit themselves. The submit click itself is still refused
+    unless auto-submit is ON (see browser_tools.browser).
 
     Returns (allowed: bool, reasons: list[str]). Every block has a
     plain reason; allowed has an empty reasons list.
@@ -123,6 +141,24 @@ def check_auto_submit(job: dict, profile: dict, ctx=None,
         reasons.append(
             "Casino / gambling employer — auto-submit never applies "
             "to these; you decide per role.")
+    # Non-voice rule (9 Dec 2026): voice-led roles always block.
+    # The caller may flag voice_role directly; the title + job text
+    # are also scanned so a missed flag cannot slip a call-centre
+    # role through.
+    voice = bool(job.get("voice_role"))
+    if not voice:
+        try:
+            from apply_common import looks_like_voice_role
+            voice = looks_like_voice_role(
+                " ".join(str(job.get(k) or "") for k in
+                         ("title", "job_text", "description")))
+        except Exception:
+            voice = False
+    if voice:
+        reasons.append(
+            "Voice role — the main work is telephone / call-centre "
+            "duties. Non-voice roles only; you decide per role if "
+            "you want an exception.")
     if not job.get("posted_within_48h"):
         reasons.append(
             "Role was not verified as posted within the last 48 hours "
@@ -131,20 +167,22 @@ def check_auto_submit(job: dict, profile: dict, ctx=None,
         ats = int(job.get("ats_score") or 0)
     except (TypeError, ValueError):
         ats = 0
-    if ats < 100:
+    if ats < MIN_NEARLY_SUITABLE_FIT:
         reasons.append(
-            f"Honest fit estimate is {ats}, not 100 — auto-submit "
-            "needs a 100 estimate.")
+            f"Honest fit estimate is {ats} — below "
+            f"{MIN_NEARLY_SUITABLE_FIT} it is not nearly suitable, "
+            "even after honest tailoring. The score does not need "
+            "to be 100; it needs to be a real near-match.")
     salary = (job.get("salary_stated") or "").strip()
     source = job.get("salary_source")
     salary_ok = False
     if source == "advertised" and salary:
         # The stated figure is the advertised maximum (the cap case
-        # when it is below the GBP 35,000 expectation).
+        # when it is below the GBP 34,000 expectation).
         salary_ok = True
-    elif source == "fixed_35000":
-        # The GBP 35,000 expectation — allowed ONLY when the stated
-        # figure really is £35,000.
+    elif source == "fixed_34000":
+        # The GBP 34,000 expectation — allowed ONLY when the stated
+        # figure really is £34,000.
         try:
             from apply_common import salary_amount
             salary_ok = salary_amount(salary) == TARGET_SALARY_GBP
@@ -152,9 +190,9 @@ def check_auto_submit(job: dict, profile: dict, ctx=None,
             salary_ok = False
     if not salary_ok:
         reasons.append(
-            "Salary must be stated as GBP 35,000 (the user's "
+            "Salary must be stated as GBP 34,000 (the user's "
             "expectation), or as the role's advertised maximum when "
-            "it is below GBP 35,000 — never above the role's budget.")
+            "it is below GBP 34,000 — never above the role's budget.")
     if not _is_uk(job.get("location") or ""):
         reasons.append(
             "Location is not UK — auto-submit is UK roles only.")

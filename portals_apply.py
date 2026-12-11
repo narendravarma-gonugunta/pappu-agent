@@ -18,7 +18,8 @@ HONEST LIMITS — read before relying on it:
   screen on them.
 - Every step is gated by the same rules as Muse's applying:
   48-hour posting (verified on the employer's own page), honest
-  ATS estimate 100 (never invent skills), salary GBP 35,000 (or
+  nearly suitable after honest tailoring (never invent skills),
+  non-voice roles only, salary GBP 34,000 (or
   the advertised maximum when lower), UK only, no casino
   employers, no duplicate resubmits, cover letters only to real
   HR contacts. Nothing is ever claimed "submitted" without
@@ -231,7 +232,8 @@ def apply_portal_job(job_url: str, profile=None, ctx=None,
     }
     from auto_submit import check_auto_submit
     # require_auto_submit=False: every safety rule still applies
-    # (48h, 100, salary, UK, no invented skills, no casino, no
+    # (48h, non-voice, nearly suitable, salary, UK, no invented
+    # skills, no casino, no
     # duplicates) — only the toggle itself is not required, because
     # with auto-submit OFF this flow fills the form and stops
     # before the submit click for the user to review. The submit

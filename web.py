@@ -520,6 +520,9 @@ color:#e2e8f0;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:13px}
 color:#e2e8f0;border-radius:12px;padding:11px 12px;font-size:15px;margin-bottom:8px;box-sizing:border-box}
 .go{background:linear-gradient(90deg,#06b6d4,#8b5cf6);color:#fff;border:none;border-radius:12px;
 padding:11px 16px;font-size:15px;cursor:pointer;width:100%}
+.browserRow{display:flex;gap:6px;margin-bottom:8px}
+.browserRow .inp{flex:1 1 0;min-width:0;width:auto;margin:0}
+.browserRow .go{flex:0 0 auto;width:auto;white-space:nowrap}
 .note{font-size:13px;color:#94a3b8;line-height:1.5;margin:10px 2px}
 .bar{height:8px;background:rgba(255,255,255,.1);border-radius:6px;overflow:hidden;margin-top:6px}
 .bar i{display:block;height:100%;background:linear-gradient(90deg,#22d3ee,#a78bfa)}
@@ -582,7 +585,7 @@ svg{display:block}
 <div class="screen" id="scr-connect"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">🔗 Connections</div><div style="width:60px"></div></header><div class="body"><select class="inp" id="connPlatform"><option>Instagram</option><option>Facebook</option><option>WhatsApp</option><option>LinkedIn</option><option>YouTube</option><option>Telegram</option><option>X</option></select><input class="inp" id="connUser" placeholder="Username"><input class="inp" id="connUrl" placeholder="Profile link (https://...)"><button class="go" onclick="addConn()">Connect account</button><div class="note">Accounts ikkada save avuthayi. Real login/connect official apps lo ne — agent login cheyyaledu, passwords adagadu.</div><div id="connBody" style="margin-top:12px"></div></div></div>
 <div class="screen" id="scr-cloud"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">☁️ Cloud Backup</div><div style="width:60px"></div></header><div class="body"><p class="note">Nee agent data (memory, ideas, goals, logins, connections) laptop lo matrame untundi. Backup download chesi Google Drive / OneDrive lo save chesko — appudu data safe ga untundi.</p><button class="go" onclick="downloadBackup()">⬇ Download backup (.zip)</button><p class="note"><b>Auto-sync:</b> pappu-agent folder ni OneDrive lo move cheste, anni files automatic ga cloud lo sync avuthayi.</p><div id="cloudBody"></div></div></div>
 <div class="screen" id="scr-monitor"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">👀 Monitor</div><div style="width:60px"></div></header><div class="body"><button class="go" id="pauseBtn" onclick="togglePause()">⏸ Pause agent</button><p class="note">Agent chese prathi pani ikkada live ga kanapaduthundi. Thappu unte chat lo correct cheyyi — agent nee correction follow avuthundi. Pause chesthe agent kottha pani cheyyadu, nee message kosam wait chesthundi.</p><div id="monitorBody"></div></div></div>
-<div class="screen" id="scr-browser"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">🌐 Browser</div><div style="width:60px"></div></header><div class="body"><p class="note">Pappu's browser, live — the same page it is looking at right now. You watch while Pappu drives, and you can take over any time: tap the page to click it, type with the box below, or go to any address. When the browser lands on a login page for a site you saved in Settings → Saved Logins, it signs in by itself.</p><div style="display:flex;gap:6px;margin-bottom:8px"><input class="inp" id="browserUrlBar" placeholder="https://…" style="flex:1;margin:0" autocomplete="off"><button class="go" style="margin:0" onclick="browserGo()">Go</button></div><p class="note" id="browserStatus">Pappu is not browsing right now.</p><p class="note" id="browserUrl" style="word-break:break-all"></p><img id="browserShot" alt="" style="width:100%;border:1px solid #1e293b;border-radius:12px;display:none;cursor:pointer" onclick="browserTap(event)"><div style="display:flex;gap:6px;margin-top:8px"><input class="inp" id="browserTypeBox" placeholder="Type into the page…" style="flex:1;margin:0" autocomplete="off"><button class="go" style="margin:0" onclick="browserType()">Type</button></div><div style="display:flex;gap:6px;margin-top:8px"><button class="go" style="margin:0;flex:1" onclick="browserBack()">← Back</button><button class="go" style="margin:0;flex:1" onclick="browserStop()">■ Stop browser</button></div><p class="note" id="browserTakeover"></p><div id="browserSteps" style="margin-top:12px"></div></div></div>
+<div class="screen" id="scr-browser"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">🌐 Browser</div><div style="width:60px"></div></header><div class="body"><p class="note">Pappu's browser, live — the same page it is looking at right now. You watch while Pappu drives, and you can take over any time: tap the page to click it, type with the box below, or go to any address. When the browser lands on a login page for a site you saved in Settings → Saved Logins, it signs in by itself.</p><div class="browserRow"><input class="inp" id="browserUrlBar" placeholder="https://…" autocomplete="off"><button class="go" onclick="browserGo()">Go</button></div><p class="note" id="browserStatus">Pappu is not browsing right now.</p><p class="note" id="browserUrl" style="word-break:break-all"></p><img id="browserShot" alt="" style="width:100%;border:1px solid #1e293b;border-radius:12px;display:none;cursor:pointer" onclick="browserTap(event)"><div class="browserRow" style="margin-top:8px"><input class="inp" id="browserTypeBox" placeholder="Type into the page…" autocomplete="off"><button class="go" onclick="browserType()">Type</button></div><div style="display:flex;gap:6px;margin-top:8px"><button class="go" style="margin:0;flex:1" onclick="browserBack()">← Back</button><button class="go" style="margin:0;flex:1" onclick="browserStop()">■ Stop browser</button></div><p class="note" id="browserTakeover"></p><div id="browserSteps" style="margin-top:12px"></div></div></div>
 <div class="screen" id="scr-admin"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">👑 Admin — owner only</div><div style="width:60px"></div></header><div class="body"><p class="note">Owner only — set PAPPU_OWNER_EMAIL on the server to the owner's account email to enable this view. It shows, per user: which AI providers they connected, whether each key is working or failing, the masked last 4 digits, usage/error counts, and activity (signup, last active, chats, jobs, replies, websites, video plans, auto-submits). <b>Keys are never shown here — not even to the owner — and no message contents or private data ever appear.</b> This view is read-only: it never tests a key, never spends quota, and cannot use anyone's keys.</p><div id="adminBody"></div></div></div>
 <div class="screen" id="scr-settings"><header><button class="back" onclick="closeScreen()">← Back</button><div style="flex:1;text-align:center;font-weight:700">⚙️ Settings</div><div style="width:60px"></div></header><div class="body">
 <h3 style="color:#a5f3fc;margin:4px 2px 10px;font-size:15px">Profile</h3>
@@ -597,7 +600,7 @@ svg{display:block}
 <h3 style="color:#a5f3fc;margin:18px 2px 10px;font-size:15px">💼 Jobs — LinkedIn & career portals</h3>
 <p class="note" id="linkedinStatus"></p>
 <label style="display:flex;align-items:center;gap:10px;color:#e2e8f0;font-size:14px"><input type="checkbox" id="setAutoSubmit" onchange="setAutoSubmit()" style="width:18px;height:18px"> Auto-submit job applications</label>
-<p class="note">Off by default — turn it on only if you want Pappu to click submit on a job application by itself. It only ever submits jobs that pass every check (posted within 48 hours, honest fit 100, salary £35,000 or the advertised maximum when lower, UK role, no invented skills, no duplicate). Casino / gambling roles always need your decision, duplicates are never resubmitted, and CAPTCHA / verification links still need you. Every auto-submission is logged for your review.</p>
+<p class="note">Off by default — turn it on only if you want Pappu to click submit on a job application by itself. It only ever submits jobs that pass every check (posted within 48 hours, honest fit 100, salary £34,000 or the advertised maximum when lower, UK role, no invented skills, no duplicate). Casino / gambling roles always need your decision, duplicates are never resubmitted, and CAPTCHA / verification links still need you. Every auto-submission is logged for your review.</p>
 <p class="note" id="autoSubmitStatus"></p>
 <div style="display:flex;gap:8px;align-items:center"><input class="inp" id="setDailyCap" type="number" min="1" max="20" placeholder="Daily apply cap (default 5)" autocomplete="off" style="flex:1;min-width:0"><button class="go" onclick="setDailyCap()" style="flex:0 0 auto">Save cap</button></div>
 <p class="note" id="capStatus"></p>
@@ -2127,6 +2130,19 @@ class H(BaseHTTPRequestHandler):
             # Never any password or form content.
             from browser_tools import browser_view_state
             self._send_json(browser_view_state(ctx))
+        elif p == "/api/browser/health":
+            # Browser diagnostics (v37.1): is Playwright installed,
+            # where is Chromium and does the binary exist, is the
+            # driver alive, what did the last launch try? Session-
+            # gated like the other browser routes. ?probe=1 actually
+            # launches Chromium (throwaway profile, about:blank)
+            # and closes it — the proof the driver works on this
+            # server. Never raises: a broken browser reports
+            # itself plainly instead of crashing the endpoint.
+            from browser_tools import browser_health
+            qs = parse_qs(urlparse(self.path).query)
+            self._send_json(browser_health(
+                probe=qs.get("probe", [""])[0] == "1"))
         elif p == "/api/browser/screenshot":
             # The Browser view's live screenshot (v36): this user's
             # own latest browser screenshot, or 404 when Pappu has
@@ -2860,8 +2876,24 @@ if __name__ == "__main__":
     # PORT env var: cloud hosts (Render, etc.) assign a port — use it
     # when set, otherwise 8000 for the laptop.
     port = int(os.environ.get("PORT", "8000"))
-    print("Pappu web UI running:")
-    print(f"  Laptop: http://localhost:{port}")
-    print(f"  Phone (Tailscale ON): http://100.100.71.61:{port}")
-    print("  (Ctrl+C to stop)")
+    print("Pappu web UI running:", flush=True)
+    print(f"  Laptop: http://localhost:{port}", flush=True)
+    print(f"  Phone (Tailscale ON): http://100.100.71.61:{port}", flush=True)
+    print("  (Ctrl+C to stop)", flush=True)
+    # v37.1: prove the browser can start, in the Railway log, at
+    # boot — Playwright installed? Chromium binary present? This
+    # only LOCATES Chromium; it never launches it (a launch at
+    # boot would slow startup and could crash it). The live proof
+    # is GET /api/browser/health?probe=1. Never blocks booting.
+    try:
+        from browser_tools import browser_health
+        h = browser_health(probe=False)
+        print("  Browser: playwright installed="
+              f"{h.get('playwright_installed')}, chromium="
+              f"{h.get('chromium') or '(not found)'}, exists="
+              f"{h.get('chromium_exists')}"
+              + (f", note: {h['error']}" if h.get("error") else ""),
+              flush=True)
+    except Exception as e:
+        print(f"  Browser: health check failed: {e}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever()

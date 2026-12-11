@@ -16,10 +16,12 @@ HONEST LIMITS — read before relying on it:
   pauses (3–8s) between actions. A bot check / login wall stops
   the flow plainly — it is never worked around.
 - Every step is gated by the same rules as Muse's applying:
-  48-hour posting (verified on the job page), honest ATS estimate
-  100 (never invent skills), salary GBP 35,000 (or the advertised
-  maximum when lower), UK only, no casino employers, no duplicate
-  resubmits, cover letters only to real HR contacts. Nothing is
+  48-hour posting (verified on the job page), non-voice roles
+  only, nearly suitable after honest tailoring (the fit score no
+  longer gates at 100; never invent skills), salary GBP 34,000
+  (or the advertised maximum when lower), sponsorship is not a
+  filter, UK only, no casino employers, no duplicate resubmits,
+  cover letters only to real HR contacts. Nothing is
   ever claimed "submitted" without confirmation proof, and every
   attempt (submitted / blocked / needs_human / unconfirmed) is
   logged in the user's own auto-submit log for morning review.
@@ -200,7 +202,8 @@ def _parse_job_page(text: str, title: str):
 def _gate_job(job, profile, ctx):
     """Run the auto-submit gate for one job dict. Returns
     (allowed, reasons). require_auto_submit=False: every safety
-    rule still applies (48h, 100, salary, UK, no invented skills,
+    rule still applies (48h, non-voice, nearly suitable, salary,
+    UK, no invented skills,
     no casino, no duplicates) — only the toggle itself is not
     required, because with auto-submit OFF this flow fills the
     form and stops before the submit click for the user to review.

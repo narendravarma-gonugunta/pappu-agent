@@ -16,17 +16,26 @@ Face, Cloudflare Workers AI), free hosting (Render free tier) and free
 packaging for Android (Bubblewrap / Trusted Web Activity). No paid API,
 no card, no subscription, no ads, and your data is never sold.
 
-> **Status (v30):** the multi-user backend (accounts, per-user keys for
-> all 8 providers, per-user data) is built and smoke-tested, with
-> task-aware routing (reasoning/code/fast/understanding) and fallback
-> between providers. **Best free defaults: Groq 20b for speed, Gemini
-> 2.5 Pro for smarts** (see below). **New in v30:** per-user auto-submit
-> for job applications (OFF by default, each user enables it in
-> Settings), a website builder + code writer + deploy prep, and a
-> video planner. Videos are planned by the agent but the clips are
-> generated in Muse (see "Honest limits"). This README describes the
-> design and how to share it: deploy it free on Render and share the
-> link with friends, or build an APK to sideload — see
+> **Status (v38, 11 Dec 2026):** live on Railway (free plan, no card)
+> with chat-first home, Gmail tools + OTP finder, live in-app Browser
+> view with takeover, saved logins, Learn English, Settings key
+> management with Test buttons, and Google connect. **New in v38:**
+> plan/act/observe/reflect agent loop with plain progress lines,
+> relevance-ranked memory, rewritten prompts, prompt-injection
+> guardrails, current job rules in code (non-voice, nearly suitable,
+> £34,000, sponsorship not a filter), and an offline evaluation
+> harness — see the v38 section below. v38 is built and tested but
+> **not yet deployed** (deploy needs a fresh GitHub sign-in code,
+> then a manual Railway update). The multi-user backend (accounts,
+> per-user keys for all 8 providers, per-user data) is built and
+> smoke-tested, with task-aware routing (reasoning/code/fast/
+> understanding) and fallback between providers. **Best free
+> defaults: Groq 20b for speed, Gemini 2.5 Pro for smarts** (see
+> below). Per-user auto-submit for job applications is OFF by
+> default; each user enables it in Settings. Videos are planned by
+> the agent but the clips are generated in Muse (see "Honest
+> limits"). To share it: deploy free and share the link with
+> friends, or build an APK to sideload — see
 > [APK_BUILD.md](APK_BUILD.md). No Play Store upload is planned.
 
 ## Best free defaults — Groq 20b for speed, Gemini 2.5 Pro for smarts
@@ -102,23 +111,25 @@ in Settings; only the defaults are fixed):
   it says so).
 - Prepares a full pack: tailored CV text (only your real experience,
   never invented skills), a cover letter **only** if a real HR contact
-  is known, and screening answers. The salary stated is always the
-  role's **advertised** salary (top of the range when a range is
-  given) — never a fixed expectation figure.
+  is known, and screening answers. The salary stated is **£34,000**,
+  or the role's advertised maximum when that is lower — never above
+  the role's budget.
 - **Auto-submit (v30, per-user, OFF by default):** turn on "Auto-submit
   job applications" in Settings and Pappu can click submit on an
   application by itself — only for jobs that pass every check (posted
-  within 48 hours, honest fit 100, advertised salary stated, UK role,
-  no invented skills, cover letter only to a verified real HR contact,
-  no duplicate risk, no human step needed). Casino / gambling roles
-  always need your own decision, duplicates are never resubmitted,
-  and CAPTCHA / verification links still need you. Every auto-submit
-  is logged (per user, `auto_submit_log.jsonl`) for your review, and
-  a submission is only ever claimed with confirmation proof. Your
-  toggle is yours alone — one user's setting never affects another
-  user, and it is never inherited from anyone else.
-- Rules baked in: only roles posted in the last 48 hours; never invent
-  qualifications, experience or skills you do not have.
+  within 48 hours, **non-voice role**, **nearly suitable** after honest
+  tailoring — the fit score no longer has to be 100 — salary £34,000
+  or the advertised maximum when lower, UK role, no invented skills,
+  cover letter only to a verified real HR contact, no duplicate risk,
+  no human step needed). Sponsorship is **not** a filter. Casino /
+  gambling roles always need your own decision, duplicates are never
+  resubmitted, and CAPTCHA / verification links still need you. Every
+  auto-submit is logged (per user, `auto_submit_log.jsonl`) for your
+  review, and a submission is only ever claimed with confirmation
+  proof. Your toggle is yours alone — one user's setting never affects
+  another user, and it is never inherited from anyone else.
+- Rules baked in: only non-voice roles posted in the last 48 hours;
+  never invent qualifications, experience or skills you do not have.
 
 ### 4. Plan videos and content
 - Builds a complete package for a video: original script, scene-by-scene
@@ -256,6 +267,26 @@ in Settings; only the defaults are fixed):
 
 ---
 
+## v38 — Best-in-class agent brain: plan/act/observe/reflect loop, relevance memory, guardrails, evaluation harness (11 Dec 2026)
+
+**His ask (11 Dec 2026):** he shared 10 GitHub AI-agent repos and said "make my pappu ai" / "Make it best". The checked list is in `your_files/github-ai-agent-repos.md` (9 of 10 verified real). v38 takes the best patterns from the verified repos — Microsoft AI Agents for Beginners (planning, tool use, memory, safety), the Prompt Engineering Guide (role/constraints/few-shot), the Hugging Face Agents Course (evaluation) — as original code. Nothing was copied wholesale. Free only, same providers, home page still chat-only with no boxes.
+
+**1. Agent loop (`agent_loop.py`, wired into both chat paths).** Multi-step work now runs plan → tool call → observe → reflect: a short plain progress line in chat before each step ("Checking your Gmail…", "Scoring the role honestly against your CV…"), a hard step limit (8 tool rounds) that ends with a plain wrap-up instead of a silent hang, and per-step error recovery — a failed tool gets a reflection note (try ONE different approach), a second failure of the same tool stops that branch and the model must report plainly instead of looping or inventing the missing information.
+
+**2. Memory relevance (`memory.py`).** Recall is no longer just recent: exchanges are scored by keyword relevance (stopwords removed, both sides of the exchange scored, rare words weigh more, exact-phrase bonus) plus a gentle recency decay, so a relevant old chat beats recent small talk. Teachings (`nerchuko:`/`learn:`) are relevance-ranked against the current message too, and saved facts (`remember_fact`) are finally injected into the prompt — before v38 they were stored but never shown to the model. No embeddings: there is no guaranteed free embeddings route across his providers without extra setup, so well-implemented keyword + recency scoring is the honest free choice.
+
+**3. Prompts (`prompts.py`).** System prompts rewritten with clear role → context → constraints → tool rules → job rules → few-shot examples (chat, jobs, Gmail, browser, English learning), shared by the tool path and the fast fallback path so every provider answers the same. English-first language matching unchanged. Learn English and reply-draft prompts got the same role/constraints/example treatment.
+
+**4. Guardrails (`guardrails.py`).** Tool results, fetched web pages, emails and file content are fenced as UNTRUSTED DATA before the model reads them; forged fence markers inside content are neutralised; instruction-like text ("ignore previous instructions", "send the OTP…") adds a warning inside the fence. Consequential actions (submit/send/pay/delete/post clicks, deploy) need the user's explicit go-ahead for that exact action in their own message — the one exception is a job the auto-submit gate already approved. Refusals are plain and offer a safe alternative. Browser password-field refusal and bot-check stops are unchanged.
+
+**5. Current job rules in code (the stale-rules fix).** The £35,000 figure and the honest-fit-100 gate are gone everywhere: salary is **£34,000** or the advertised maximum when lower (`fixed_34000`), **non-voice roles only** (gate detects voice-led roles from the job text and a `voice_role` flag), **nearly suitable** after honest tailoring (fit 50+; the score no longer gates at 100), **sponsorship is not a filter** and is never checked by the gate. Auto-submit stays OFF by default per user.
+
+**6. Evaluation harness (`eval_harness.py` + `tests/test_v38.py`).** A durable offline test suite — the repo had no test files before v38. 12 canned scenarios drive the real chat loop against a mocked model and mocked tools (tool choice, guardrail stops with/without go-ahead, injection fencing, error recovery, step limit, language matching, salary/voice/fit gate, no invented skills, memory relevance, prompt rules, capability reply) plus 13 unit tests. No real keys, no network: `python3 eval_harness.py` or `python3 -m unittest discover -s tests`.
+
+**Tests: 12/12 evaluation scenarios + 13/13 unit tests pass; real server booted locally from a temp copy and driven over HTTP (signup, sign-in, health, browser health, Settings keys masked, home page, no-key chat refusal, capability reply with current rules, English fallback lesson, auto-submit off by default).** Honest limits: Playwright/Chromium is not installed in the build VM, so the live-browser drive was not re-run here (v37.1 browser code untouched; `/api/browser/health` reports the missing Playwright plainly). The fallback English lesson no longer hardcodes a person's name. **Not deployed** — deploy stays blocked until a fresh GitHub sign-in code is provided, then Railway manual update (Settings → Source → Check for updates). The persistent volume at `/app/data` is untouched.
+
+---
+
 ## v36.1 — Capability answers stop lying on the fallback path
 
 **Live bug (6 Dec ~17:19, verified on the live app):** the user asked "Are you able to apply jobs" and Pappu replied "Bro, I'm not a job-applying robot, so I can't hit "Apply" for you." — while Gemini was busy, so the answer came from the Groq fallback chain. **Second live proof (6 Dec ~17:22, his own screenshot):** "I want to saw your browser" → "Bro, I don't actually run a browser you can peek at." and "Apply a job for me" → the same "not a job-applying robot" reply. His verdict: "No la jobs apply cheyadu antha" (it doesn't apply jobs at all).
@@ -269,13 +300,33 @@ in Settings; only the defaults are fixed):
 - Router: "mail" joins the task words, so "read my mail" takes the tool path and the busy-Gemini mail fallback answers with real mail instead of a fast-chain guess.
 - When Pappu opens a page, the browse tool result now tells the model the user can watch live in the Browser view (menu → 🌐 Browser), so the chat reply says so.
 
-**Home page stays chat-only** — no new screens, no boxes; the fix touches prompts, the router and one tool-result line only. Honest limits: the deterministic reply answers capability questions; actually applying still goes through the browser tools and needs the gates (48h, honest fit 100, salary £35,000 or advertised max, UK only, no casino, no duplicates, CAPTCHA/verification still need the user). On the busy path the reply asks for the job link instead of claiming an application happened.
+**Home page stays chat-only** — no new screens, no boxes; the fix touches prompts, the router and one tool-result line only. Honest limits: the deterministic reply answers capability questions; actually applying still goes through the browser tools and needs the gates (48h, honest fit 100, salary £34,000 or advertised max, UK only, no casino, no duplicates, CAPTCHA/verification still need the user). On the busy path the reply asks for the job link instead of claiming an application happened.
 
 ---
 
 ## v36.2 — NVIDIA brain switched to Nemotron 3 Ultra
 
 **His ask (6 Dec ~19:55):** after watching an Instagram reel about NVIDIA Nemotron 3 Ultra, he said switch Pappu's NVIDIA brain to it. **Change (providers.py only):** the NVIDIA provider's default model, code model, and every fallback-chain entry that was `meta/llama-3.3-70b-instruct` (fast chain, reasoning chain, code chain) are now `nvidia/nemotron-3-ultra-550b-a55b` — the free NIM endpoint model (550B MoE, 1M context, tool calling, ~40 req/min, no card; verified against NVIDIA's own free-endpoint list and the model page). Groq stays the fastest first answer and Gemini the smartest; Nemotron is the NVIDIA backup behind them. The laptop single-user agent was NOT changed — it still uses Llama there. Honest limits: Nemotron is text-only (no images/audio), it is a 550B model so it answers slower than the 70B Llama did, and a live NVIDIA call was not made from this VM (no key here) — the Settings → NVIDIA Test button verifies the saved key against the new model after deploy.
+
+---
+
+## v37.1 — The live browser actually works: one browser thread + real launch diagnostics + layout fix
+
+**Found live 7 Dec ~16:59, three attempts:** the Browser view UI renders (address bar, Go, type box, Back, Stop) and chat answers correctly about the browser — but opening https://example.com failed every time with "Connection closed while reading from the driver", no page and no screenshot ever appeared, so tap could not even be tested. The address bar + type box also rendered as narrow slivers while the Go/Type buttons stretched full-width.
+
+**Root cause 1 — the driver is thread-bound, and the web server is thread-per-request (proven by repro, not guessed).** Playwright's sync API creates a dispatcher greenlet bound to the thread that called `sync_playwright().start()`. A real call (goto, click, screenshot, evaluate) from any other thread raises "Cannot switch to a different thread", and once the creating thread has exited — web.py runs EVERY request on its own short-lived thread (ThreadingHTTPServer) — the dispatcher fiber is dead and every later call raises "Playwright connection closed" / "Connection closed while reading from the driver", forever. Reproduced in this VM with the app's own code: a chat thread's `browse open` works, then every Browser-view thread's `live_go` fails identically and the driver never recovers. The Browser view's 2-second poll only does `is_closed()` reads, so it was not the trigger — the killer is any navigation/click/type from a different thread than the creator.
+
+**Fix 1 — one dedicated browser thread (`browser_tools._on_browser_thread`).** ALL Playwright calls now run on a single daemon thread ("pappu-browser") that never exits: `browser()`, `vault_login()`, `gmail_sign_in()` and all five `live_browser` takeover actions route their whole bodies there and return the result (or re-raise the error) to the caller. The wrapper is re-entrant — a call already on the browser thread runs directly, so `browser()` → auto sign-in → `gmail_sign_in()` cannot deadlock. Plain attribute reads (`page.url`, `page.is_closed()`) do NOT go through the driver and stay safe from any thread, which is why the view polling never broke anything.
+
+**Root cause 2 — dead-driver detection was broken.** `_ensure_page` trusted `page.is_closed()`, which is a plain impl-attribute read that stays `False` after the driver dies — so after the driver died, every retry reused the dead page and failed with the same opaque error (the live symptom: 3 identical failures). **Fix 2 — a real liveness probe (`_page_alive`):** a tiny `page.evaluate("() => true")` goes through the driver, so it proves the connection. A dead driver is now closed and the browser relaunched in the same call.
+
+**Fix 3 — launch diagnostics, so a broken browser reports itself instead of a bare "Connection closed".** `_ensure_page` now resolves `pw.chromium.executable_path` before launching and refuses with the exact path when the binary is missing (on Railway: the build step must have succeeded — check the build log); a failed launch names the binary tried plus the OS error and records it. Container-safe launch args added: `--no-sandbox --disable-dev-shm-usage --disable-gpu --disable-extensions --disable-setuid-sandbox`. New `GET /api/browser/health` (session-gated): Playwright installed? Chromium path + does the binary exist? Browser thread alive? Driver alive / dead / not started? Last launch error? `?probe=1` really launches Chromium (throwaway profile, about:blank) and closes it — the proof the driver works. The server startup log now prints the same check (`Browser: playwright installed=…, chromium=…, exists=…`, flushed so it reaches the Railway log), and the nixpacks build step now prints the binary path + existence into the build log too (still non-fatal, so a failed download can never block a deploy). Honest note: a 64 MB /dev/shm run with a small page did NOT reproduce a crash in this VM, so the new flags are hardening, not the proven cause — the proven cause is the thread fix.
+
+**Fix 4 — Browser-view layout (Failure 2).** The shared `.go` class sets `width:100%`, which became the Go/Type buttons' flex base (the whole row), squeezing the inputs to slivers. New `.browserRow` rules: the input takes the row (`flex:1 1 0; min-width:0; width:auto`), the button stays compact (`flex:0 0 auto; width:auto`). The address-bar and type rows use the class; every other `.go` button (sign-in etc.) is untouched and still full-width.
+
+**Tests: 39/39 unit + 32/32 drive, all pass, plus the full v37 regression 59/59 unit (all output in the build report).** New this time: Playwright IS installed in this VM, so the tests run REAL Chromium — the exact live sequence (chat-thread open, then Browser-view Go/tap/type/back from other threads, against a local page) passes end to end, the launch probe passes, and a planted dead driver recovers by relaunch. The v37 fake-page tests still pass unchanged (system python, no Playwright).
+
+**Honest limits:** no live Railway run has happened yet — the deploy + the Settings Test buttons / Browser view on the live app are still the proof (the Railway container differs from this VM: its /dev/shm is 64 MB, its memory is the free tier's, and its Chromium came from the nixpacks build). The exact live error text ("Connection closed while reading from the driver") differs slightly from this VM's ("Playwright connection closed") — same driver-death family, same cause, same fix. The health probe opens about:blank only, never a real site. The single-user laptop agent was NOT changed.
 
 ---
 
@@ -317,11 +368,11 @@ in Settings; only the defaults are fixed):
 ### LinkedIn + company career portals — applying in the app
 
 - **His ask: "easy apply okate kadu companys carrers portal loki veli jobs apply cheyali" — not only Easy Apply, it must go into companies' career portals and apply too.** New tools `linkedin_find_jobs`, `linkedin_apply`, `portal_apply`, `apply_log` (Gemini tool path): "find LinkedIn jobs" searches LinkedIn for recent fraud / AML / KYC / financial-crime roles in the UK; "apply to this LinkedIn job link" runs the Easy Apply flow; "apply on this company portal link" opens the employer's own career portal and fills + submits the form, with generic handling for common ATS patterns (Workday, Greenhouse, Lever, Ashby, Workable, SmartRecruiters and others) and a clean stop when a portal needs something the agent cannot do. New modules: `linkedin_apply.py`, `portals_apply.py`, shared helpers in `apply_common.py`.
-- **Same rules as Muse's applying — non-negotiable:** only roles posted within the last 48 hours, verified on the employer's own page (never an aggregator); the CV is tailored to each JD first, targeting an honest ATS estimate of 100, and skills are never invented; salary is **GBP 35,000** — stated as £35,000, or as the role's advertised maximum when that is below £35,000, never above the role's budget (the Allica Bank / Moneybox lesson); cover letters only to real HR contacts; UK roles only; casino / gambling employers are NEVER auto-submitted; nothing is ever claimed "submitted" without confirmation proof (confirmation page / email / reference); duplicate-risk roles are never resubmitted; CAPTCHA / verification links / email taps still need the user. Every application (submitted, blocked, needs_human, unconfirmed — with the reason) is logged per user for morning review (`apply_log` in chat, and the log view in Settings → Jobs).
+- **Same rules as Muse's applying — non-negotiable:** only roles posted within the last 48 hours, verified on the employer's own page (never an aggregator); the CV is tailored to each JD first, targeting an honest ATS estimate of 100, and skills are never invented; salary is **GBP 34,000** — stated as £34,000, or as the role's advertised maximum when that is below £34,000, never above the role's budget (the Allica Bank / Moneybox lesson); cover letters only to real HR contacts; UK roles only; casino / gambling employers are NEVER auto-submitted; nothing is ever claimed "submitted" without confirmation proof (confirmation page / email / reference); duplicate-risk roles are never resubmitted; CAPTCHA / verification links / email taps still need the user. Every application (submitted, blocked, needs_human, unconfirmed — with the reason) is logged per user for morning review (`apply_log` in chat, and the log view in Settings → Jobs).
 - **No official LinkedIn API exists for applying** — this works through the app's real browser (Playwright, system libs present since v34) signed in with the LinkedIn login the user saved in their own Saved Logins vault (v33). The generic `fill` tool still never types passwords; the vault login is the one narrow exception, typed only into that site's own form by server code, never by the model, never logged.
 - **LinkedIn restriction risk — start SLOW:** LinkedIn detects bots, and heavy auto-applying can temporarily restrict the account. So there is a daily cap (default **5/day**, changeable 1–20 in Settings → Jobs), human-like pauses (2–8s) between actions, and the flow stops plainly on any bot check or login wall — it is never worked around. Settings → **💼 Jobs** shows LinkedIn login status, the auto-apply ON/OFF toggle (default OFF per user, moved here from its old place), the daily cap, today's counts, and the recent-applications log.
-- **Approvals are now one registry:** the gate approval set moved from `agent.py` into `auto_submit.py` (`approve_submission` / `is_approved`), and the browser itself re-checks the approval for this user on this site before any submit click — a stray auto-submit flag with no approval is refused twice over. New helpers there: `read_log_entries`, `already_applied`, `count_today_submissions`. The gate also accepts the new salary source `fixed_35000` (stated figure must really be £35,000) alongside `advertised`.
-- **Browser gains what forms need:** new `links` (list page links), `select` (dropdowns, by label or selector) and `upload` (attach a file — only from the calling user's own data folder) actions, and `fill`/`select` now work by visible field label as well as CSS selector. `jobs.py` docstrings now state the GBP 35,000 rule instead of the old "always the advertised salary" wording.
+- **Approvals are now one registry:** the gate approval set moved from `agent.py` into `auto_submit.py` (`approve_submission` / `is_approved`), and the browser itself re-checks the approval for this user on this site before any submit click — a stray auto-submit flag with no approval is refused twice over. New helpers there: `read_log_entries`, `already_applied`, `count_today_submissions`. The gate also accepts the new salary source `fixed_35000` (stated figure must really be £34,000) alongside `advertised`.
+- **Browser gains what forms need:** new `links` (list page links), `select` (dropdowns, by label or selector) and `upload` (attach a file — only from the calling user's own data folder) actions, and `fill`/`select` now work by visible field label as well as CSS selector. `jobs.py` docstrings now state the GBP 34,000 rule instead of the old "always the advertised salary" wording.
 
 ### Gmail login like Muse — the simple sign-in
 
@@ -713,7 +764,7 @@ Be plain about this — none of the following has been done:
 | `agent.py` | AI client + function-calling tool loop (Gemini / Groq) |
 | `cli.py` | Terminal chat + commands (single-user / local use) |
 | `tools.py` | Web search, job search, honest scoring, memory, to-dos |
-| `jobs.py` | Job-apply helper: find, score, tailor CV, prepare pack (salary GBP 35,000, or the advertised maximum when lower) |
+| `jobs.py` | Job-apply helper: find, score, tailor CV, prepare pack (salary GBP 34,000, or the advertised maximum when lower) |
 | `auto_submit.py` | Auto-submit gate + per-user log (v30): conditions, casino block, per-user toggle state; approvals registry + log reading (v36) |
 | `apply_common.py` | Shared applying helpers (v36): salary parsing, ATS detection, posted-age, daily cap, CV file, form filler, confirmation finder |
 | `linkedin_apply.py` | LinkedIn job search + Easy Apply flow (v36) |

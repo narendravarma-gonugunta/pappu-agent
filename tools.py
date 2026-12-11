@@ -276,6 +276,9 @@ def score_job(job_text: str, profile: dict | None = None) -> dict:
         "missing_skills": skill_miss,
         "skills_in_job_he_does_not_have": never_hits,
         "note": ("Estimate only — not the employer's ATS score. "
-                 "Honest rule: only apply when the fit is genuinely strong "
-                 "and the role was posted within the last 48 hours."),
+                 "Standing rule (9 Dec 2026): apply when nearly "
+                 "suitable after honest tailoring (50+); the score "
+                 "does not gate at 100. Non-voice roles only, "
+                 "posted within the last 48 hours, sponsorship is "
+                 "not a filter."),
     }

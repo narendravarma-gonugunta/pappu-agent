@@ -33,6 +33,12 @@ cmds = [
   # the deploy must still succeed — the link reader keeps working
   # and the browser tool reports its error plainly instead.
   "python -m playwright install chromium || echo 'playwright browser install failed - link reader still works'",
+  # Prove the binary landed where the driver expects it (v37.1):
+  # prints the path + whether the file exists into the build log,
+  # so a failed download is visible instead of silent. Also
+  # non-fatal — the runtime /api/browser/health endpoint reports
+  # it plainly if this ever fails.
+  "python -c \"import os; from playwright.sync_api import sync_playwright as _sp; _p=_sp().start(); _e=_p.chromium.executable_path; _p.stop(); print('chromium binary:', _e, 'exists:', os.path.isfile(_e))\" || echo 'chromium binary check failed - see runtime /api/browser/health'",
 ]
 
 [start]

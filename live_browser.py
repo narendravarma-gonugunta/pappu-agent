@@ -10,6 +10,12 @@ What v36 already had: the Browser view (menu → 🌐 Browser) showed
 a live screenshot + URL + one line of what Pappu was doing — but
 screenshot-only. You could watch; you could not touch.
 
+v37.1: every function here runs on browser_tools' ONE browser
+thread — Playwright's sync API dies when driven from a web
+request thread (the v37 live failure: "Connection closed while
+reading from the driver"), so the wrappers below route each call
+there. The bodies never touch the page from a request thread.
+
 What v37 adds — the takeover, all through the Browser view:
 - Tap the screenshot: clicks that point in the live page (the tap
   is mapped from the picture onto the page by viewport size).
@@ -47,7 +53,8 @@ GUARDRAILS (same as browser_tools, and they apply here too):
 """
 
 from browser_tools import (_STATE, _close_browser, _ensure_page,
-                           _record_step, browser_view_state, get_page,
+                           _on_browser_thread, _record_step,
+                           browser_view_state, get_page,
                            maybe_auto_sign_in, page_viewport)
 
 # Typing is for short text into a field (a search box, a code box,
@@ -95,6 +102,14 @@ def _page_or_error(ctx):
 
 def live_go(ctx, url):
     """Go to an address from the Browser view's address bar.
+    v37.1: runs on the one browser thread (see browser_tools) —
+    Playwright's sync API dies when driven from a request thread.
+    The body lives in _live_go_impl below."""
+    return _on_browser_thread(lambda: _live_go_impl(ctx, url))
+
+
+def _live_go_impl(ctx, url):
+    """live_go()'s body — only ever runs on the browser thread.
     Starts the browser when it is not open yet. Validates the
     address, navigates, then auto sign-in if it is a login page
     for a saved site."""
@@ -119,6 +134,13 @@ def live_go(ctx, url):
 
 def live_tap(ctx, x_frac, y_frac):
     """Tap the screenshot at fractions (0..1) of the picture.
+    v37.1: runs on the one browser thread. Body: _live_tap_impl."""
+    return _on_browser_thread(
+        lambda: _live_tap_impl(ctx, x_frac, y_frac))
+
+
+def _live_tap_impl(ctx, x_frac, y_frac):
+    """live_tap()'s body — only ever runs on the browser thread.
     Mapped onto the live page by viewport size, then clicked
     with the real mouse. A tap is the user's own click."""
     try:
@@ -148,6 +170,12 @@ def live_tap(ctx, x_frac, y_frac):
 
 def live_type(ctx, text):
     """Type into whatever field is focused on the live page.
+    v37.1: runs on the one browser thread. Body: _live_type_impl."""
+    return _on_browser_thread(lambda: _live_type_impl(ctx, text))
+
+
+def _live_type_impl(ctx, text):
+    """live_type()'s body — only ever runs on the browser thread.
     Refuses a password field outright — passwords only ever come
     from the saved-login vault. The typed text is never logged."""
     text = (text or "")
@@ -181,8 +209,15 @@ def live_type(ctx, text):
 
 
 def live_back(ctx):
-    """Go back one page in the live browser. No history to go
-    back to is not an error — the current page is just shown."""
+    """Go back one page in the live browser. v37.1: runs on the
+    one browser thread. Body: _live_back_impl."""
+    return _on_browser_thread(lambda: _live_back_impl(ctx))
+
+
+def _live_back_impl(ctx):
+    """live_back()'s body — only ever runs on the browser thread.
+    No history to go back to is not an error — the current page
+    is just shown."""
     page, err = _page_or_error(ctx)
     if err:
         return err
@@ -196,7 +231,13 @@ def live_back(ctx):
 
 def live_stop(ctx):
     """Close the live browser (only when it is this user's
-    browser) and clear their Browser view."""
+    browser) and clear their Browser view. v37.1: runs on the
+    one browser thread. Body: _live_stop_impl."""
+    return _on_browser_thread(lambda: _live_stop_impl(ctx))
+
+
+def _live_stop_impl(ctx):
+    """live_stop()'s body — only ever runs on the browser thread."""
     user_id = ctx.user_id if ctx is not None else None
     if _STATE.get("user_id") == user_id:
         _close_browser()

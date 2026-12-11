@@ -45,6 +45,10 @@ to the user's own uploads/ folder.
 """
 
 import json
+import os
+import queue
+import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -112,6 +116,207 @@ def current_url():
 # close + reopen with their own profile (see _ensure_page).
 _STATE = {"playwright": None, "context": None, "page": None,
           "user_id": None}
+
+# --- v37.1: ONE browser thread (the v37 live failure, root cause) ---
+# Playwright's sync API is bound to the thread that created it:
+# every real call (goto, click, screenshot, evaluate, ...) switches
+# a greenlet that lives on that thread, and a call from any other
+# thread raises "Cannot switch to a different thread". Once the
+# creating thread has exited — and web.py runs EVERY request on
+# its own short-lived thread (ThreadingHTTPServer) — the dispatcher
+# fiber is dead and every later call raises "Playwright connection
+# closed" / "Connection closed while reading from the driver",
+# forever. Reproduced in this VM with the app's own code: a chat
+# thread's `browse open` works, then every Browser-view thread's
+# live_go fails identically and the driver never recovers.
+#
+# So ALL Playwright calls run on ONE dedicated daemon thread
+# below. _on_browser_thread(fn) runs fn there and returns its
+# result (or re-raises its error) in the caller. It is re-entrant:
+# on the browser thread itself it just runs fn(), so a wrapped
+# entry point calling another wrapped one (browser -> gmail_sign_in)
+# cannot deadlock. Plain attribute reads (page.url, page.is_closed)
+# do NOT go through the driver — those are safe from any thread,
+# which is also why is_closed() can never prove the driver alive
+# (see _page_alive).
+_BROWSER_ARGS = ["--no-sandbox", "--disable-dev-shm-usage",
+                 "--disable-gpu", "--disable-extensions",
+                 "--disable-setuid-sandbox"]
+_BROWSER_CALL_TIMEOUT = 180
+_BROWSER_QUEUE = queue.Queue()
+_BROWSER_THREAD = None
+_BROWSER_THREAD_LOCK = threading.Lock()
+# Last launch attempt, for the /api/browser/health diagnostic:
+# {"ok", "executable", "exists", "error"}.
+_LAST_LAUNCH = {}
+
+
+def _browser_worker():
+    while True:
+        fn, done = _BROWSER_QUEUE.get()
+        try:
+            done.put((True, fn()))
+        except BaseException as e:  # noqa: BLE001 - re-raised in caller
+            done.put((False, e))
+        finally:
+            _BROWSER_QUEUE.task_done()
+
+
+def _ensure_browser_thread():
+    global _BROWSER_THREAD
+    if _BROWSER_THREAD is not None and _BROWSER_THREAD.is_alive():
+        return _BROWSER_THREAD
+    with _BROWSER_THREAD_LOCK:
+        if _BROWSER_THREAD is not None and _BROWSER_THREAD.is_alive():
+            return _BROWSER_THREAD
+        t = threading.Thread(target=_browser_worker,
+                             name="pappu-browser", daemon=True)
+        t.start()
+        _BROWSER_THREAD = t
+        return t
+
+
+def _on_browser_thread(fn, timeout=_BROWSER_CALL_TIMEOUT):
+    """Run fn() on the one browser thread and return its result.
+    Re-entrant: on the browser thread itself it just runs fn()."""
+    worker = _ensure_browser_thread()
+    if threading.current_thread() is worker:
+        return fn()
+    done = queue.Queue(maxsize=1)
+    _BROWSER_QUEUE.put((fn, done))
+    try:
+        ok, value = done.get(timeout=timeout)
+    except queue.Empty:
+        raise RuntimeError(
+            "The browser is busy — the last action is still running. "
+            "Try again in a moment.")
+    if ok:
+        return value
+    raise value
+
+
+def _page_alive(page):
+    """True when the page's driver connection is really alive.
+    is_closed() is NOT enough: it is a plain attribute read that
+    stays False after the driver died. A tiny evaluate goes
+    through the driver, so it proves the connection. Never raises.
+    Only call on the browser thread (it is a real Playwright call)."""
+    try:
+        return bool(page.evaluate("() => true"))
+    except Exception:
+        return False
+
+
+def browser_health(probe=False):
+    """Browser diagnostics for GET /api/browser/health (and the
+    server startup log). Never raises, never needs a signed-in
+    browser: playwright installed? Chromium binary path + does it
+    exist? Is the browser thread alive? Is a driver open, and is
+    it alive? probe=True actually launches Chromium (on the
+    browser thread, throwaway profile, about:blank only) and
+    closes it again — the proof the driver works. When a browser
+    is already open and alive, that IS the proof and no launch
+    is attempted (a second Chromium in the free container could
+    OOM it)."""
+    info = {"playwright_installed": False, "chromium": "",
+            "chromium_exists": False, "browser_thread_alive": False,
+            "driver": "not started", "last_launch": dict(_LAST_LAUNCH)}
+    try:
+        import importlib.util
+        if importlib.util.find_spec("playwright") is None:
+            info["error"] = ("Playwright is not installed. Run "
+                             "setup.bat (or: pip install playwright "
+                             "&& python -m playwright install "
+                             "chromium), then try again.")
+            return info
+        info["playwright_installed"] = True
+    except Exception as e:
+        info["error"] = f"Playwright check failed: {e}"
+        return info
+    try:
+        from playwright.sync_api import sync_playwright
+        pw = sync_playwright().start()
+        try:
+            exe = pw.chromium.executable_path
+        finally:
+            pw.stop()
+        info["chromium"] = exe
+        info["chromium_exists"] = os.path.isfile(exe)
+        if not info["chromium_exists"]:
+            info["error"] = (
+                f"Chromium is not installed at {exe} — on Railway "
+                "the build step 'python -m playwright install "
+                "chromium' must have succeeded; check the build "
+                "log. On a laptop run setup.bat.")
+            return info
+    except Exception as e:
+        info["error"] = f"Could not locate Chromium: {e}"
+        return info
+    worker = _BROWSER_THREAD
+    info["browser_thread_alive"] = bool(
+        worker is not None and worker.is_alive())
+    page = _STATE.get("page")
+    if page is not None:
+        try:
+            alive = _on_browser_thread(lambda: _page_alive(page),
+                                       timeout=30)
+        except Exception as e:
+            alive = False
+            info["error"] = f"Driver check failed: {e}"
+        info["driver"] = "alive" if alive else "dead"
+        if alive:
+            return info
+        info["error"] = ("The browser driver died (Chromium closed "
+                         "unexpectedly). The next browse opens a "
+                         "fresh browser.")
+        return info
+    if not probe:
+        return info
+    # No browser open: prove the launch works, throwaway profile.
+    try:
+        profile = tempfile.mkdtemp(prefix="pappu-probe-")
+        result = _on_browser_thread(
+            lambda: _probe_launch(profile), timeout=90)
+        info["driver"] = "probe_ok" if result else "probe_failed"
+        worker = _BROWSER_THREAD
+        info["browser_thread_alive"] = bool(
+            worker is not None and worker.is_alive())
+        if not result:
+            info["error"] = ("Chromium launch probe failed — see "
+                             "last_launch for what was tried.")
+        return info
+    except Exception as e:
+        info["driver"] = "probe_failed"
+        info["error"] = f"Chromium launch probe failed: {e}"
+        return info
+
+
+def _probe_launch(profile_dir):
+    """Launch Chromium on the browser thread, open about:blank,
+    close it again. Returns True when the whole round trip
+    worked. Never raises — a failure is recorded in _LAST_LAUNCH
+    instead, so the health endpoint can show it."""
+    try:
+        from playwright.sync_api import sync_playwright
+        pw = sync_playwright().start()
+        try:
+            exe = pw.chromium.executable_path
+            context = pw.chromium.launch_persistent_context(
+                profile_dir, headless=True, args=_BROWSER_ARGS,
+                user_agent=USER_AGENT)
+            page = (context.new_page() if not context.pages
+                    else context.pages[0])
+            page.goto("about:blank", timeout=15000)
+            _LAST_LAUNCH.update({"ok": True, "executable": exe,
+                                 "exists": os.path.isfile(exe),
+                                 "error": ""})
+            context.close()
+            return True
+        finally:
+            pw.stop()
+    except Exception as e:
+        _LAST_LAUNCH.update({"ok": False, "error": str(e)})
+        return False
 
 # Visible Browser view (v36): what the user sees in the app while
 # Pappu browses — one entry per user (user_id -> state). The state
@@ -532,16 +737,32 @@ def _ensure_page(headed=False, ctx=None):
     If the running browser belongs to a different user, close it
     first and reopen with this user's profile folder — sessions must
     never leak between users.
+
+    v37.1: this ALWAYS runs on the one browser thread (see the
+    note at _STATE) — a direct call from any other thread is
+    routed there. The cached page is only reused when a real
+    probe (_page_alive) proves the driver is alive: is_closed()
+    stays False after the driver dies, so trusting it reused a
+    dead page forever — the v37 live failure.
     """
+    worker = _ensure_browser_thread()
+    if threading.current_thread() is not worker:
+        return _on_browser_thread(
+            lambda: _ensure_page(headed=headed, ctx=ctx))
+    return _ensure_page_impl(headed=headed, ctx=ctx)
+
+
+def _ensure_page_impl(headed=False, ctx=None):
+    """_ensure_page's body — only ever runs on the browser thread."""
     user_id = ctx.user_id if ctx is not None else None
     if _STATE["user_id"] is not None and _STATE["user_id"] != user_id:
         _close_browser()
     if _STATE["page"] is not None:
-        try:
-            if not _STATE["page"].is_closed():
-                return _STATE["page"]
-        except Exception:
-            pass
+        # A real probe, not is_closed(): the driver can be dead
+        # while is_closed() still says False (v37 live failure).
+        if _page_alive(_STATE["page"]):
+            return _STATE["page"]
+        _close_browser()
         _STATE["page"] = None
     try:
         from playwright.sync_api import sync_playwright
@@ -551,17 +772,53 @@ def _ensure_page(headed=False, ctx=None):
             "pip install playwright && python -m playwright install "
             "chromium), then try again.")
     pw = sync_playwright().start()
+    try:
+        exe = pw.chromium.executable_path
+    except Exception:
+        exe = ""
+    exists = bool(exe) and os.path.isfile(exe)
+    _LAST_LAUNCH.update({"ok": False, "executable": exe,
+                         "exists": exists, "error": ""})
+    if not exists:
+        try:
+            pw.stop()
+        except Exception:
+            pass
+        _LAST_LAUNCH["error"] = "Chromium binary missing"
+        raise RuntimeError(
+            f"Chromium is not installed at {exe or '(unknown path)'} "
+            "— on Railway the build step 'python -m playwright "
+            "install chromium' must have succeeded; check the build "
+            "log. On a laptop run setup.bat.")
     profile_dir, _ = _user_dirs(ctx)
     profile_dir.mkdir(parents=True, exist_ok=True)
-    context = pw.chromium.launch_persistent_context(
-        str(profile_dir),
-        headless=not headed,
-        args=["--no-sandbox"],
-        user_agent=USER_AGENT,
-    )
+    try:
+        context = pw.chromium.launch_persistent_context(
+            str(profile_dir),
+            headless=not headed,
+            # Container-safe (v37.1): Railway/Docker gives Chromium
+            # a 64 MB /dev/shm and no sandbox — without these the
+            # browser can die on real pages. (--disable-dev-shm-usage
+            # alone did not reproduce a crash on a small page in
+            # this VM, so it is hardening, not the proven cause —
+            # the proven cause is the thread fix above.)
+            args=_BROWSER_ARGS,
+            user_agent=USER_AGENT,
+        )
+    except Exception as e:
+        try:
+            pw.stop()
+        except Exception:
+            pass
+        _STATE.update({"playwright": None, "context": None,
+                       "page": None, "user_id": None})
+        _LAST_LAUNCH["error"] = str(e)
+        raise RuntimeError(
+            f"Chromium failed to start (tried {exe}): {e}")
     page = context.new_page() if not context.pages else context.pages[0]
     _STATE.update({"playwright": pw, "context": context, "page": page,
                    "user_id": user_id})
+    _LAST_LAUNCH.update({"ok": True, "error": ""})
     return page
 
 
@@ -576,6 +833,22 @@ def browser(action, url="", selector="", text="", headed=False,
             confirm=False, wait_s=0, ctx=None, auto_submit=False,
             label="", path=""):
     """One entry point for the agent's `browse` tool. Returns JSON.
+
+    v37.1: the whole call runs on the one browser thread (see the
+    note at _STATE) — Playwright's sync API dies when driven from
+    any other thread, and web.py runs every request on its own
+    thread. The body lives in _browser_impl below.
+    """
+    return _on_browser_thread(lambda: _browser_impl(
+        action, url=url, selector=selector, text=text, headed=headed,
+        confirm=confirm, wait_s=wait_s, ctx=ctx,
+        auto_submit=auto_submit, label=label, path=path))
+
+
+def _browser_impl(action, url="", selector="", text="", headed=False,
+                  confirm=False, wait_s=0, ctx=None, auto_submit=False,
+                  label="", path=""):
+    """browser()'s body — only ever runs on the browser thread.
 
     action: open | fill | click | text | screenshot | wait | status | close
             | links | select | upload
@@ -828,7 +1101,14 @@ def browser(action, url="", selector="", text="", headed=False,
 # ------------------------------------------------- vault login (v36)
 def vault_login(site, login_url="", ctx=None):
     """Log in to `site` with the login the user saved in their own
-    Saved Logins vault (v33).
+    Saved Logins vault (v33). See _vault_login_impl for the full
+    contract. v37.1: runs on the one browser thread."""
+    return _on_browser_thread(
+        lambda: _vault_login_impl(site, login_url=login_url, ctx=ctx))
+
+
+def _vault_login_impl(site, login_url="", ctx=None):
+    """vault_login()'s body — only ever runs on the browser thread.
 
     This is the ONE place the agent ever types a password, and it
     only does it because the user saved that login in the vault
@@ -945,8 +1225,16 @@ def vault_login(site, login_url="", ctx=None):
 # ------------------------------------------------- Gmail sign-in (v36)
 def gmail_sign_in(ctx=None, _page=None):
     """Sign in to Gmail in the browser with the Gmail login the
-    user saved in Settings → Gmail login (v36, "Gmail login like
-    Muse").
+    user saved in Settings → Gmail login (v36). See
+    _gmail_sign_in_impl for the full contract. v37.1: runs on the
+    one browser thread."""
+    return _on_browser_thread(
+        lambda: _gmail_sign_in_impl(ctx, _page=_page))
+
+
+def _gmail_sign_in_impl(ctx=None, _page=None):
+    """gmail_sign_in()'s body — only ever runs on the browser
+    thread.
 
     Why a browser sign-in: Google no longer accepts a plain
     password for Gmail API / IMAP access, so the saved
